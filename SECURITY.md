@@ -22,8 +22,9 @@ Writes apply at once, each as one Revit undo step, but large or risky changes st
 `confirm.deleteOver` (20), `confirm.bulkOver` (200) and `confirm.createOver` (500) in `settings.json`. Overwriting a
 file, closing an unsaved doc, syncing with central, opening a central with `central:true`, loading a family into
 several docs, pressing a dialog button other than Cancel/Close and committing `run_csharp` always stop. The server
-instructions, the `revit` skill and the AGENTS snippet tell the model to show the plan and ask; it calls again with
-`confirm` only when the user asked for exactly this or agrees. A confirm call re-runs the stored arguments and fails
+instructions, the `revit` skill and the AGENTS snippet tell the model to show the plan; it calls again with
+`confirm` only when the user already approved this exact change (an OK naming several documents covers each)
+or agrees now. A confirm call re-runs the stored arguments and fails
 with `CONFIRM_STALE` if an affected element changed meanwhile.
 
 Client approvals add a second layer. The installer auto-approves only `status`, `help`, `set_target` and `ui` in

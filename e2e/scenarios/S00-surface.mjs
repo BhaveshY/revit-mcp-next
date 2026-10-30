@@ -59,7 +59,7 @@ export default {
     await t.step("instructions equal SPEC-instructions.mjs; head ≤ 512 and self-contained", async () => {
       const spec = await import(pathToFileURL(join(t.repo, "docs", "design", "SPEC-instructions.mjs")).href);
       t.assertEq(INSTRUCTIONS, spec.HEAD + spec.TAIL, "instructions text");
-      t.assertEq(INSTRUCTIONS_HEAD.length, 504, "head length");
+      t.assertEq(INSTRUCTIONS_HEAD.length, 502, "head length");
       t.assertLe(INSTRUCTIONS.length, 1500, "total length");
       for (const must of ["status", "fix:", "capture", "screen automation"]) t.assert(INSTRUCTIONS.slice(0, 512).includes(must), `head mentions ${must}`);
     });

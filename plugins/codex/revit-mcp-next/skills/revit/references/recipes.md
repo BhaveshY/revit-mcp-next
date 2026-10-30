@@ -320,6 +320,6 @@ Only when no tool can do it, `run_csharp` is in your tool list (the user enabled
 1. Read-only first: `run_csharp {"code":"return new FilteredElementCollector(doc).OfClass(typeof(Wall)).GetElementCount();","mode":"read"}`
 2. Change as a dry run (default mode, always rolled back): `run_csharp {"code":"var level = Level.Create(doc, Convert.ToDouble(args[\"elevation_mm\"]) / 304.8);\nlevel.Name = (string)args[\"name\"];\nreturn level;","args":{"elevation_mm":9000,"name":"Level 4"},"mode":"dry_run"}`
    Revit internal units are feet: divide mm by 304.8.
-3. The dry run is NOT APPLIED with a token. Show the user the reported changes and ask. After a yes: `run_csharp {"mode":"commit","confirm":"K7QM2X"}` (the code is not sent again).
+3. The dry run is NOT APPLIED with a token. Show the user the reported changes. If the user already approved exactly this change for this doc (an OK naming several docs covers each), or says yes now: `run_csharp {"mode":"commit","confirm":"K7QM2X"}` (the code is not sent again).
 4. The first run in a Revit session shows a consent prompt in Revit; the result says to ask the user to answer it, then `job_status`. CODE_EXECUTION_DECLINED: use tools instead.
 5. Verify with normal reads (`find_elements`, `capture`).
