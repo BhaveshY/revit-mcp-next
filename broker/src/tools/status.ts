@@ -26,6 +26,94 @@ interface InstanceView {
   state: string;
 }
 
+type Table = { cols: string[]; rows: unknown[][]; total?: number; data: Record<string, unknown> };
+
+function tableOf(data: unknown): Table | null {
+  const d = data as Record<string, unknown> | null;
+  if (!d || !Array.isArray(d.cols) || !Array.isArray(d.rows)) return null;
+  return { cols: d.cols as string[], rows: d.rows as unknown[][], total: typeof d.total === "number" ? d.total : undefined, data: d };
+}
+
+function col(t: Table, row: unknown[], name: string): unknown {
+  const i = t.cols.indexOf(name);
+  return i >= 0 ? row[i] : undefined;
+}
+
+const UNIT_SHORT: Record<string, string> = {
+  millimeters: "mm", centimeters: "cm", decimeters: "dm", meters: "m", metersCentimeters: "m", feet: "ft", feetFractionalInches: "ft-in", inches: "in", fractionalInches: "in",
+};
+
+/**
+ * include "brief": one compact model overview (units, grids, rooms, category counts, warnings, sample loaded types),
+ * gathered in parallel within the shared include budget. Each part that cannot run says unavailable: <CODE>.
+ */
+async function brief(ctx: ToolContext, docArg: Record<string, unknown>, budget: Deadline): Promise<Record<string, unknown>> {
+  const read = async (tool: string, args: Record<string, unknown>): Promise<Table | string> => {
+    if (budget.remaining() < 1_000) return "unavailable: BUDGET";
+    const o = await ctx.invoke(tool, { ...docArg, ...args }, { deadline: budget.child(Math.max(1_000, budget.remaining())) });
+    if (o.status === "error") return `unavailable: ${o.code}`;
+    return tableOf(o.data) ?? "unavailable: NO_DATA";
+  };
+  const typeCats = ["Walls", "Floors", "Roofs", "Doors", "Windows"];
+  // Batch in waves of <= 4 to stay inside the 4-slot per-instance primary limiter without BRIDGE_BUSY contention.
+  const [units, grids, rooms, stats] = await Promise.all([
+    read("list", { kind: "units" }),
+    read("list", { kind: "grids", limit: 16 }),
+    read("list", { kind: "rooms", limit: 12 }),
+    read("check_model", { check: "stats", limit: 10 }),
+  ]);
+  const [warnings, titleBlocks, wallsTypes, floorsTypes] = await Promise.all([
+    read("check_model", { check: "warnings", limit: 3 }),
+    read("list", { kind: "title_blocks", limit: 3 }),
+    read("list", { kind: "types", category: ["Walls"], limit: 4 }),
+    read("list", { kind: "types", category: ["Floors"], limit: 4 }),
+  ]);
+  const [roofsTypes, doorsTypes, windowsTypes] = await Promise.all([
+    read("list", { kind: "types", category: ["Roofs"], limit: 4 }),
+    read("list", { kind: "types", category: ["Doors"], limit: 4 }),
+    read("list", { kind: "types", category: ["Windows"], limit: 4 }),
+  ]);
+  const types = [wallsTypes, floorsTypes, roofsTypes, doorsTypes, windowsTypes];
+  const out: Record<string, unknown> = {};
+  if (typeof units === "string") out.units = units;
+  else {
+    const length = units.rows.find((r) => col(units, r, "spec") === "length");
+    const unit = length ? String(col(units, length, "unit") ?? "") : "";
+    out.units = UNIT_SHORT[unit] ?? (unit || "unknown");
+  }
+  out.grids = typeof grids === "string" ? grids : { count: grids.total ?? grids.rows.length, names: grids.rows.map((r) => col(grids, r, "name")) };
+  out.rooms = typeof rooms === "string"
+    ? rooms
+    : { count: rooms.total ?? rooms.rows.length, cols: ["number", "name", "level", "area_m2", "status"], rows: rooms.rows.map((r) => ["number", "name", "level", "area", "status"].map((c) => col(rooms, r, c) ?? null)) };
+  out.counts = typeof stats === "string"
+    ? stats
+    : Object.fromEntries(stats.rows.map((r) => [String(col(stats, r, "group") ?? col(stats, r, "category") ?? r[0]), col(stats, r, "count") ?? r[1]]));
+  out.warnings = typeof warnings === "string"
+    ? warnings
+    : { total: warningTotal(warnings), top: warnings.rows.map((r) => [col(warnings, r, "count"), String(col(warnings, r, "text") ?? "").slice(0, 120)]) };
+  const sampleTypes: Record<string, unknown> = {};
+  typeCats.forEach((c, i) => {
+    const t = types[i]!;
+    sampleTypes[c.toLowerCase()] = typeof t === "string" ? t : t.rows.map((r) => typeName(col(t, r, "family"), col(t, r, "name")));
+  });
+  sampleTypes.title_blocks = typeof titleBlocks === "string" ? titleBlocks : titleBlocks.rows.map((r) => typeName(col(titleBlocks, r, "family"), col(titleBlocks, r, "name")));
+  out.sample_types = sampleTypes;
+  return out;
+}
+
+function typeName(family: unknown, name: unknown): string {
+  const f = family === undefined || family === null ? "" : String(family);
+  const n = name === undefined || name === null ? "" : String(name);
+  return f && n ? `${f}: ${n}` : f || n;
+}
+
+/** Warning total: the add-in's count of all warnings, else the sum of the group counts on this page. */
+function warningTotal(t: Table): number {
+  const all = t.data.all ?? t.data.warnings;
+  if (typeof all === "number") return all;
+  return t.rows.reduce((sum: number, r) => sum + (Number(col(t, r, "count")) || 0), 0);
+}
+
 function stateOf(info: InstanceInfo, snapshot: DocSnapshot | null, health: HealthData | null): string {
   if (info.compat === "ADDIN_OUTDATED" || info.compat === "ADDIN_NEWER_THAN_BROKER") return info.compat === "ADDIN_OUTDATED" ? "add-in outdated" : "add-in newer than broker";
   const state = snapshot?.state ?? info.state;
@@ -115,7 +203,7 @@ async function handle(ctx: ToolContext): Promise<ToolOutcome> {
   }
 
   // include sections (shared 10 s budget).
-  const include = Array.isArray(ctx.args.include) ? (ctx.args.include as string[]) : [];
+  const include = Array.isArray(ctx.args.include) ? [...new Set(ctx.args.include as string[])] : [];
   if (include.length > 0) {
     const budget = Deadline.start(10_000, ctx.signal);
     const sections: Record<string, unknown> = {};
@@ -158,6 +246,9 @@ async function handle(ctx: ToolContext): Promise<ToolOutcome> {
           sections.context = context;
           break;
         }
+        case "brief":
+          sections.brief = await brief(ctx, docArg, budget);
+          break;
         case "writes": {
           if (!target || !targetView) {
             sections.writes = "unavailable: NO_OPEN_DOCUMENT";

@@ -56,10 +56,9 @@ namespace RevitMcpNext.Addin
             int limit = ReadKit.Limit(ctx, MaxPerPage, MaxPerPage);
             List<Element> page = elements.Skip(offset).Take(limit).ToList();
             var described = new List<object>();
-            int index = 0;
             foreach (Element element in page)
             {
-                if (ctx.ShouldYield(++index) && described.Count > 0)
+                if (described.Count > 0 && ctx.ShouldYieldNow())
                 {
                     ctx.Warn(WarningCodes.PartialResult, "stopped at the time budget after " + described.Count.ToString(CultureInfo.InvariantCulture) + " elements");
                     break;
@@ -132,6 +131,13 @@ namespace RevitMcpNext.Addin
             if (include.Contains("geometry")) result["geometry"] = GeometryBlock(element, options.LinkTransform);
             if (include.Contains("relations")) result["relations"] = Relations(element);
             if (include.Contains("connectors")) result["connectors"] = Connectors(element, options.LinkTransform);
+            if (element is Room room && options.LinkTransform == null && (include.Contains("geometry") || include.Contains("relations")))
+            {
+                // Plan layout for spatial reasoning: bbox, centre, outline and the bounding walls with side and inserts.
+                RoomSpatial spatial = null;
+                try { spatial = RoomSpatial.Of(room); } catch (Autodesk.Revit.Exceptions.ApplicationException) { spatial = null; }
+                if (spatial != null) result["room_spatial"] = spatial.ToWire();
+            }
             return result;
         }
 

@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "read",
   annotations: RO_IDEM,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     view: S("View name, id, sheet number, or 'active' (default)."),
     include: syn(EA(["overrides","filters","categories","viewports","revisions"], "Extra blocks."), {"override":"overrides","filter":"filters","category":"categories","hidden":"categories","viewport":"viewports","revision":"revisions"}),

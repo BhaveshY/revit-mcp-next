@@ -12,7 +12,7 @@ namespace RevitMcpNext.Addin
     /// type, text overrides and position in place; new references or a new line recreate the dimension (Revit cannot
     /// rebind references). Spots pick the host face under 'at'. Both dimension ops are strict (warnings roll back).
     /// </summary>
-    internal static class DimensionOps
+    internal static partial class DimensionOps
     {
         [Op("annotate.dimension")]
         public static void Dimension(ChangeContext c)

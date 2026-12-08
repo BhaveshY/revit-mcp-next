@@ -116,6 +116,9 @@ namespace RevitMcpNext.Addin
             return OverDeadline || CancelRequested;
         }
 
+        /// <summary>For loops whose items are expensive (geometry, full parameter dumps): checks on every call.</summary>
+        public bool ShouldYieldNow() => OverDeadline || CancelRequested;
+
         // Collected output --------------------------------------------------------------------------------------
 
         public List<BridgeWarning> Warnings { get; } = new List<BridgeWarning>();

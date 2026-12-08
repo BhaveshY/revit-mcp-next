@@ -87,10 +87,10 @@ namespace RevitMcpNext.Addin
         {
             Document doc = c.Doc;
             var result = new List<Outline>();
-            if (c.Args.Has("points"))
+            if (ModelKit.HasOutline(c))
             {
                 List<XYZ> points = ModelKit.FlatPoints(c, "points", z);
-                var loops = new List<CurveLoop> { OrientedLoop(doc, points, c.Args.Field("points"), counterClockwise: true) };
+                var loops = new List<CurveLoop> { OrientedLoop(doc, points, WallOps.OutlineField(c), counterClockwise: true) };
                 List<List<XYZ>> holes = ModelKit.FlatLoops(c, "holes", z);
                 for (int i = 0; i < holes.Count; i++)
                 {
@@ -99,7 +99,7 @@ namespace RevitMcpNext.Addin
                 result.Add(new Outline { Loops = loops, Source = string.Empty });
                 return result;
             }
-            if (!c.Args.Has("from")) throw OpException.InvalidArgs("points", "give points [[x,y],...] (outline) or from (rooms: r# handle or 'selection')");
+            if (!c.Args.Has("from")) throw OpException.InvalidArgs("points", "give points [[x,y],...] (outline), rect [x,y,width,depth], grids ['A/1','C/3'] or from (rooms: r# handle or 'selection')");
             if (c.Args.Has("holes")) c.Warn(WarningCodes.ParamIgnored, "holes are ignored with from (room boundaries include their own holes)");
             foreach (SpatialElement room in ModelKit.ElementsOf<SpatialElement>(c, "from", "rooms"))
             {
@@ -226,7 +226,7 @@ namespace RevitMcpNext.Addin
             ViewPlan plan = PlanView(c, ViewType.FloorPlan, ViewType.CeilingPlan, ViewType.EngineeringPlan);
             Level level = plan.GenLevel;
             double z = ModelKit.Z(level);
-            List<Curve> curves = ModelKit.Polyline(doc, ModelKit.FlatPoints(c, "points", z), c.Bool("closed"), c.Args.Field("points"));
+            List<Curve> curves = ModelKit.Polyline(doc, ModelKit.FlatPoints(c, "points", z), ModelKit.Closed(c), WallOps.OutlineField(c));
             SketchPlane plane = ModelKit.HorizontalPlane(doc, level, z);
             ModelCurveArray lines = doc.Create.NewRoomBoundaryLines(plane, ModelKit.ToArray(curves), plan);
             int count = 0;
@@ -270,7 +270,7 @@ namespace RevitMcpNext.Addin
             ViewPlan plan = PlanView(c, ViewType.AreaPlan);
             Level level = plan.GenLevel;
             double z = ModelKit.Z(level);
-            List<Curve> curves = ModelKit.Polyline(doc, ModelKit.FlatPoints(c, "points", z), c.Bool("closed"), c.Args.Field("points"));
+            List<Curve> curves = ModelKit.Polyline(doc, ModelKit.FlatPoints(c, "points", z), ModelKit.Closed(c), WallOps.OutlineField(c));
             SketchPlane plane = ModelKit.HorizontalPlane(doc, level, z);
             foreach (Curve curve in curves)
             {

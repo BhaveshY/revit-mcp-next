@@ -66,7 +66,18 @@ namespace RevitMcpNext.Addin
             var groups = string.IsNullOrWhiteSpace(groupBy) ? null : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             Func<Element, string> groupKey = groups == null ? null : GroupKey(groupBy, query.Doc);
             int total = 0;
-            foreach (Element element in query.Elements(ctx))
+            if (scoped && groups == null && !query.HasPostFilter)
+            {
+                // Ids only: no managed Element per match (same ids, order and total as the loop below).
+                ICollection<ElementId> all = query.NewCollector().ToElementIds();
+                total = all.Count;
+                foreach (ElementId id in all)
+                {
+                    if (ids.Count >= MaxHandleIds) break;
+                    ids.Add(id.Value);
+                }
+            }
+            else foreach (Element element in query.Elements(ctx))
             {
                 if (!visible(element)) continue;
                 total++;

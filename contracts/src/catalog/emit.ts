@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// `npm run gen:catalog` writes artifacts/catalog/{catalog.json, tools-list.json, tools-list.default.json, tools-list.core.json}.
+// `npm run gen:catalog` writes artifacts/catalog/{catalog.json, tools-list.json, tools-list.default.json, tools-list.core.json,
+// tools-list.compact.json}.
 // `npm run gen:catalog -- --check` also runs the §15 gates and exits 1 on any failure.
 // Flags: --check, --spec (spec parity with docs/design is fatal), --update-baseline (rewrite e2e/budgets.json), --quiet, --out <dir>.
 //
@@ -94,7 +95,7 @@ export function loadBudgets(root = repoRoot()): Budgets | null {
 function currentBudgets(): Budgets {
   const s = surfaceStats();
   return {
-    toolsListBytes: { default: s.toolsListBytesDefault, withOptIn: s.toolsListBytesWithOptIn, core: s.toolsListBytesCore },
+    toolsListBytes: { default: s.toolsListBytesDefault, withOptIn: s.toolsListBytesWithOptIn, core: s.toolsListBytesCore, compact: s.toolsListBytesCompact },
     perTool: s.perTool,
     gates: {
       totalMaxBytes: GATES.totalMaxBytes,
@@ -129,6 +130,7 @@ function main(argv: string[]): number {
   writeAtomic(join(outDir, "tools-list.json"), JSON.stringify(toolsList({ includeOptIn: true })));
   writeAtomic(join(outDir, "tools-list.default.json"), JSON.stringify(toolsList({})));
   writeAtomic(join(outDir, "tools-list.core.json"), JSON.stringify(toolsList({ profile: "core" })));
+  writeAtomic(join(outDir, "tools-list.compact.json"), JSON.stringify(toolsList({ profile: "compact" })));
 
   if (flags.has("--update-baseline") || !existsSync(budgetsPath(root))) {
     writeAtomic(budgetsPath(root), JSON.stringify(currentBudgets(), null, 2) + "\n");
@@ -137,8 +139,8 @@ function main(argv: string[]): number {
 
   const stats = surfaceStats();
   log(
-    `catalog: ${CATALOG.length} tools (${stats.toolCount} default, ${stats.coreToolCount} core), ${REGISTRY.length} keys (${stats.addinBoundKeys} add-in bound); ` +
-      `tools/list ${stats.toolsListBytesDefault} B default, ${stats.toolsListBytesWithOptIn} B with run_csharp, ${stats.toolsListBytesCore} B core; ` +
+    `catalog: ${CATALOG.length} tools (${stats.toolCount} default, ${stats.compactToolCount} compact, ${stats.coreToolCount} core), ${REGISTRY.length} keys (${stats.addinBoundKeys} add-in bound); ` +
+      `tools/list ${stats.toolsListBytesDefault} B default, ${stats.toolsListBytesWithOptIn} B with run_csharp, ${stats.toolsListBytesCompact} B compact, ${stats.toolsListBytesCore} B core; ` +
       `largest ${stats.largestTool[0]} ${stats.largestTool[1]} B; instructions head ${stats.instructionsHeadChars}, total ${stats.instructionsTotalChars}; hash ${catalog.hash.slice(0, 12)}`
   );
   log(`wrote ${outDir}`);

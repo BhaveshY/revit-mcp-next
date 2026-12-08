@@ -269,7 +269,74 @@ namespace RevitMcpNext.Addin
             List<T> byName = types.Where(t => Eq(t.Name, text)).ToList();
             if (byName.Count == 1) return byName[0];
             if (byName.Count > 1) throw OpException.Ambiguous(param, "type", value, byName.Select(FullTypeName));
+
+            // Separators and spacing ignored: "Generic 200mm" = "Generic - 200mm", "0915x2134mm" = "0915 x 2134mm".
+            string loose = Loose(text);
+            if (loose.Length > 0)
+            {
+                List<T> looseFull = types.Where(t => Loose(FullTypeName(t)) == loose).ToList();
+                if (looseFull.Count == 1) return looseFull[0];
+                List<T> looseName = types.Where(t => Loose(t.Name) == loose).ToList();
+                if (looseName.Count == 1) return looseName[0];
+                if (looseName.Count > 1) throw OpException.Ambiguous(param, "type", value, looseName.Select(FullTypeName));
+            }
+
+            // A family name: its only type, or the choice among its types.
+            List<T> ofFamily = types.Where(t => Eq(t.FamilyName, text) || (loose.Length > 0 && Loose(t.FamilyName) == loose)).ToList();
+            if (ofFamily.Count == 1) return ofFamily[0];
+            if (ofFamily.Count > 1) throw OpException.Ambiguous(param, "type", value, ofFamily.Select(FullTypeName));
             throw OpException.NotFound(param, "type", value, Closest(text, types.Select(FullTypeName)));
+        }
+
+        /// <summary>Lower case letters and digits only (punctuation, spaces and separators dropped).</summary>
+        internal static string Loose(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            var sb = new System.Text.StringBuilder(text.Length);
+            foreach (char ch in text) if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+            return sb.ToString();
+        }
+
+        private static List<string> Tokens(string text)
+        {
+            var list = new List<string>();
+            var sb = new System.Text.StringBuilder();
+            foreach (char ch in text ?? string.Empty)
+            {
+                if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+                else if (sb.Length > 0)
+                {
+                    list.Add(sb.ToString());
+                    sb.Clear();
+                }
+            }
+            if (sb.Length > 0) list.Add(sb.ToString());
+            return list;
+        }
+
+        /// <summary>
+        /// Rank for Closest (lower is better): loose equality, loose prefix/suffix/contains, then the share of the query's
+        /// tokens found in the name ("Generic 200mm" finds "Basic Wall: Generic - 200mm" first).
+        /// </summary>
+        /// <summary>
+        /// Ranking for Closest: exact loose/post-colon (0) < exact prefix (1) < loose prefix/suffix (2) <
+        /// 1-edit typo (3, so "Wallz" ranks "Walls" ahead of "Wall Tags") < loose contains (4) < all tokens (5) <
+        /// partial tokens (6-8) < other (9).
+        /// </summary>
+        private static int Rank(string name, string text, string looseText, List<string> textTokens, int distance)
+        {
+            string looseName = Loose(name);
+            if (looseText.Length > 0 && (looseName == looseText || distance == 0)) return 0;
+            if (name.StartsWith(text, StringComparison.OrdinalIgnoreCase)) return 1;
+            if (looseText.Length > 0 && (looseName.EndsWith(looseText, StringComparison.Ordinal) || looseName.StartsWith(looseText, StringComparison.Ordinal))) return 2;
+            if (looseText.Length >= 3 && distance <= 1) return 3;
+            if (looseText.Length > 0 && looseName.Contains(looseText)) return 4;
+            if (textTokens.Count == 0) return 9;
+            List<string> nameTokens = Tokens(name);
+            int found = textTokens.Count(t => nameTokens.Any(n => n == t || (t.Length >= 3 && (n.StartsWith(t, StringComparison.Ordinal) || t.StartsWith(n, StringComparison.Ordinal) && n.Length >= 3))));
+            if (found == textTokens.Count) return 5;
+            if (found > 0) return 8 - Math.Min(2, found * 2 / textTokens.Count);
+            return 9;
         }
 
         /// <summary>The document's default type for a category (or the first type of that category).</summary>
@@ -613,11 +680,23 @@ namespace RevitMcpNext.Addin
         public static List<string> Closest(string value, IEnumerable<string> names, int max = 8)
         {
             string text = (value ?? string.Empty).Trim();
+            string looseText = Loose(text);
+            List<string> textTokens = Tokens(text);
+            // Edit distance on the part after "Family: " too, so a type name is not penalized for its family prefix.
+            int Distance(string n)
+            {
+                int colon = n.IndexOf(':');
+                int whole = ControlOperations.Levenshtein(Loose(n), looseText);
+                return colon > 0 ? Math.Min(whole, ControlOperations.Levenshtein(Loose(n.Substring(colon + 1)), looseText)) : whole;
+            }
             return (names ?? Enumerable.Empty<string>())
                 .Where(n => !string.IsNullOrWhiteSpace(n))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(n => n.StartsWith(text, StringComparison.OrdinalIgnoreCase) ? 0 : n.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 2)
-                .ThenBy(n => ControlOperations.Levenshtein(n, text))
+                .Select(n => new { Name = n, Dist = Distance(n) })
+                .OrderBy(x => Rank(x.Name, text, looseText, textTokens, x.Dist))
+                .ThenBy(x => x.Dist)
+                .ThenBy(x => x.Name.Length)
+                .Select(x => x.Name)
                 .Take(max)
                 .ToList();
         }

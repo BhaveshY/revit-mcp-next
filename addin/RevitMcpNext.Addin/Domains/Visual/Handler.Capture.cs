@@ -516,6 +516,9 @@ namespace RevitMcpNext.Addin
                 }
             }
 
+            Dictionary<string, object> overlayLabels = null;
+            if (o.Overlay.Count > 0) image = ApplyOverlay(ctx, doc, source, info, o, bounds, image, out overlayLabels);
+
             string ext;
             byte[] bytes = Encode(ref image, o.Format, shaded && !info.IsSheet, compare, out ext);
             string path = Path.Combine(folder, "image." + ext);
@@ -537,6 +540,8 @@ namespace RevitMcpNext.Addin
             }
             if (info.Style != DisplayStyle.Undefined && !info.IsSheet) data["style"] = ViewKit.StyleName(info.Style);
             if (changed != null) data["changed"] = changed;
+            if (o.Overlay.Count > 0) data["overlay"] = o.Overlay.Cast<object>().ToList();
+            if (overlayLabels != null) data["overlay_labels"] = overlayLabels;
 
             var meta = new Dictionary<string, object>
             {
@@ -566,6 +571,42 @@ namespace RevitMcpNext.Addin
                 });
             }
             return ctx.Ok(data, summary).WithFile(path, mime, image.Width, image.Height, bytes.LongLength, meta);
+        }
+
+        /// <summary>
+        /// overlay=: coords on any image with bounds (cropped plans, sheets); ids/rooms on cropped plans only. Without
+        /// bounds the overlay is skipped with a warning and the capture is returned as is.
+        /// </summary>
+        private static Raster ApplyOverlay(RequestContext ctx, Document doc, View source, ExportInfo info, CaptureOptions o, double[] bounds, Raster image,
+            out Dictionary<string, object> labelsTable)
+        {
+            labelsTable = null;
+            if (bounds == null || bounds.Length != 4 || bounds[2] - bounds[0] < 1 || bounds[3] - bounds[1] < 1)
+            {
+                ctx.Warn(WarningCodes.ParamIgnored, "overlay needs a cropped plan view or a sheet (known bounds); " + info.Title + " has none, so the overlay was skipped");
+                return image;
+            }
+            var wanted = new List<string>(o.Overlay);
+            bool plan = !info.IsSheet && !info.IsFocus && source != null && ViewKit.IsPlanLike(source);
+            if (!plan && (wanted.Remove(CaptureOverlay.Ids) | wanted.Remove(CaptureOverlay.Rooms)))
+            {
+                ctx.Warn(WarningCodes.ParamIgnored, "overlay ids/rooms need a cropped plan view; " + info.Title + " got " + (wanted.Count > 0 ? "coords only" : "no overlay"));
+            }
+            if (wanted.Count == 0) return image;
+            bool ids = wanted.Contains(CaptureOverlay.Ids), rooms = wanted.Contains(CaptureOverlay.Rooms);
+            List<CaptureOverlay.Label> labels = plan ? CaptureOverlay.Collect(doc, source, bounds, ids, rooms) : new List<CaptureOverlay.Label>();
+            try
+            {
+                image = CaptureOverlay.Draw(image, bounds, wanted, labels);
+            }
+            catch (Exception ex) when (!(ex is OpException))
+            {
+                DiagnosticsLogger.Warn("capture", "overlay rendering failed: " + ex.Message);
+                ctx.Warn(WarningCodes.ParamIgnored, "the overlay could not be drawn (" + ex.Message + "); the plain image is returned");
+                return image;
+            }
+            if (ids || rooms) labelsTable = CaptureOverlay.Table(labels);
+            return image;
         }
 
         /// <summary>PNG for drawings, sheets and compare; JPEG q85 for shaded views over 400 KB or format=jpg; cap 1.1 MB.</summary>
@@ -754,6 +795,7 @@ namespace RevitMcpNext.Addin
         public string Compare { get; private set; }
         public string CompareFile { get; private set; }
         public string Signature { get; private set; }
+        public List<string> Overlay { get; private set; } = new List<string>();
 
         public static CaptureOptions Read(RequestContext ctx)
         {
@@ -784,11 +826,13 @@ namespace RevitMcpNext.Addin
                 else throw OpException.InvalidArgs("compare", "capture ids (c#) are resolved by the MCP broker; in-process callers pass the earlier image path");
             }
             if (o.CompareFile != null && o.Format == "jpg") o.Format = "png";
+            if (a.Has("overlay")) o.Overlay = CaptureOverlay.Parse(a.Strs("overlay"));
             o.Signature = string.Join(";", new[]
             {
                 o.Size, o.Format, o.Region == null ? "-" : string.Join(",", o.Region.Select(v => v.ToString("R", CultureInfo.InvariantCulture))),
                 o.Orient ?? "-", o.Style?.ToString() ?? "-", o.MarginMm.ToString("R", CultureInfo.InvariantCulture),
-                string.Join(",", o.Highlight.Select(id => id.Value).OrderBy(v => v)), o.Annotations?.ToString() ?? "-"
+                string.Join(",", o.Highlight.Select(id => id.Value).OrderBy(v => v)), o.Annotations?.ToString() ?? "-",
+                o.Overlay.Count == 0 ? "-" : string.Join(",", o.Overlay)
             });
             return o;
         }

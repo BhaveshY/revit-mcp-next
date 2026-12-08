@@ -194,6 +194,33 @@ namespace RevitMcpNext.Addin
             return new Raster(after.Width, after.Height, pixels);
         }
 
+        /// <summary>
+        /// Draws on a copy of the image with WPF (DrawingVisual → RenderTargetBitmap, in memory): the image first, then
+        /// <paramref name="draw"/> in pixel coordinates. Used for the capture overlays; nothing touches the model.
+        /// </summary>
+        public Raster Render(Action<DrawingContext> draw)
+        {
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                dc.DrawImage(ToSource(), new System.Windows.Rect(0, 0, Width, Height));
+                draw(dc);
+            }
+            var target = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            var bgra = new byte[Width * Height * 4];
+            target.CopyPixels(bgra, Width * 4, 0);
+            var bgr = new byte[Width * Height * 3];
+            for (int i = 0, j = 0; i < bgra.Length; i += 4, j += 3)
+            {
+                // Opaque base image: premultiplied alpha is 255 everywhere, so the channels are the colours.
+                bgr[j] = bgra[i];
+                bgr[j + 1] = bgra[i + 1];
+                bgr[j + 2] = bgra[i + 2];
+            }
+            return new Raster(Width, Height, bgr);
+        }
+
         private static byte Fade(byte value)
         {
             return (byte)(255 - (255 - value) * 30 / 100);

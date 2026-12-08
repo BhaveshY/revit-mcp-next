@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "session",
   annotations: W_IDEM,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     doc: S("'active', 'follow', 'none', #, title or path."),
     instance: S("Revit year or process id when the same file is open twice."),

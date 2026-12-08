@@ -24,7 +24,7 @@ namespace RevitMcpNext.Addin
             double height = c.Mm("height", 3000);
             bool structural = c.Bool("structural");
             bool flip = c.Bool("flip");
-            bool closed = c.Bool("closed");
+            bool closed = ModelKit.Closed(c);
             string line = c.Args.Enum("line", "center", LocationLines);
             int lineIndex = Array.IndexOf(LocationLines, line);
             double z = ModelKit.Z(level);
@@ -99,16 +99,23 @@ namespace RevitMcpNext.Addin
         {
             Document doc = c.Doc;
             List<XYZ> points;
-            if (c.Args.Has("points")) points = ModelKit.FlatPoints(c, "points", z);
+            bool outline = ModelKit.HasOutline(c);
+            if (outline) points = ModelKit.FlatPoints(c, "points", z);
             else if (c.Args.Has("start") && c.Args.Has("end")) points = new List<XYZ> { ModelKit.Flat(c.Point("start"), z), ModelKit.Flat(c.Point("end"), z) };
-            else throw OpException.InvalidArgs("points", "give points [[x,y],...] or start + end");
+            else throw OpException.InvalidArgs("points", "give points [[x,y],...], start + end, rect [x,y,width,depth] or grids ['A/1','C/3']");
 
             if (c.Args.Has("through"))
             {
                 if (points.Count != 2) throw OpException.InvalidArgs(c.Args.Field("through"), "makes an arc from exactly 2 points (start and end)");
                 return new List<Curve> { ModelKit.ArcOf(points[0], points[1], ModelKit.Flat(c.Point("through"), z), c.Args.Field("through")) };
             }
-            return ModelKit.Polyline(doc, points, closed, c.Args.Has("points") ? c.Args.Field("points") : c.Args.Field("end"));
+            return ModelKit.Polyline(doc, points, closed, outline ? OutlineField(c) : c.Args.Field("end"));
+        }
+
+        /// <summary>The field that gave the outline (points, rect or grids) for error messages.</summary>
+        internal static string OutlineField(ChangeContext c)
+        {
+            return c.Args.Field(c.Args.Has("points") ? "points" : c.Args.Has("rect") ? "rect" : c.Args.Has("grids") ? "grids" : "points");
         }
 
         // -------------------------------------------------------------------------------------------------------------
@@ -189,7 +196,7 @@ namespace RevitMcpNext.Addin
                 throw OpException.InvalidArgs(c.Args.Field("top"), "top '" + top.Name + "' + top_offset must be above '" + level.Name + "' + offset");
             }
             List<XYZ> points = ModelKit.FlatPoints(c, "points", ModelKit.Z(level));
-            CurveArray profile = ModelKit.ToArray(ModelKit.Loop(doc, points, c.Args.Field("points")));
+            CurveArray profile = ModelKit.ToArray(ModelKit.Loop(doc, points, OutlineField(c)));
             Level bottomLevel = level, topLevel = top;
             if (ModelKit.Z(top) <= ModelKit.Z(level))
             {

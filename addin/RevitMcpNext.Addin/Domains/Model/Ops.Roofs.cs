@@ -17,8 +17,8 @@ namespace RevitMcpNext.Addin
             RoofType type = ModelKit.TypeOrDefault<RoofType>(c, "type", BuiltInCategory.OST_Roofs, "roof");
             double z = ModelKit.Z(level);
             List<XYZ> points = Geometry.NormalizeClosedLoop(ModelKit.FlatPoints(c, "points", z));
-            if (points.Count < 3) throw OpException.InvalidArgs(c.Args.Field("points"), "needs at least 3 distinct points for a roof footprint");
-            CurveLoop footprint = ModelKit.Loop(doc, points, c.Args.Field("points"));
+            if (points.Count < 3) throw OpException.InvalidArgs(WallOps.OutlineField(c), "needs at least 3 distinct points for a roof footprint");
+            CurveLoop footprint = ModelKit.Loop(doc, points, WallOps.OutlineField(c));
 
             double overhang = c.Args.MmOpt("overhang") ?? 0;
             if (Math.Abs(overhang) > 1e-9) footprint = Outward(footprint, points, overhang, c.Args.Field("overhang"));

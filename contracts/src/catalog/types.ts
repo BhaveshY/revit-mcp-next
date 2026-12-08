@@ -97,7 +97,7 @@ export interface OpSpec {
 }
 
 export type Discriminator = "op" | "kind" | "check" | "format";
-export type Profile = "core" | "full";
+export type Profile = "core" | "compact" | "full";
 
 export interface ToolAnnotations {
   readOnlyHint: boolean;

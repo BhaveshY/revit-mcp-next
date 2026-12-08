@@ -54,7 +54,7 @@ namespace RevitMcpNext.Addin
             ["views"] = new Spec { Cols = new[] { "id", "name", "view_type", "level", "scale", "sheet" }, FullCols = new[] { "template", "discipline", "detail_level", "phase" }, Accepts = new[] { "view_type", "level", "placed", "graphical", "printable" }, Items = Views, Singular = "view" },
             ["sheets"] = new Spec { Cols = new[] { "id", "number", "name", "views", "revision" }, FullCols = new[] { "title_block", "placeholder", "issue_date" }, Items = Sheets, Singular = "sheet" },
             ["schedules"] = new Spec { Cols = new[] { "id", "name", "category", "sheets" }, FullCols = new[] { "fields", "itemized" }, Accepts = new[] { "category", "placed" }, Items = Schedules, Singular = "schedule" },
-            ["rooms"] = new Spec { Cols = new[] { "id", "number", "name", "level", "area", "status" }, FullCols = new[] { "department", "volume", "perimeter", "phase" }, Accepts = new[] { "level", "placed" }, Items = Rooms, Singular = "room" },
+            ["rooms"] = new Spec { Cols = new[] { "id", "number", "name", "level", "area", "status" }, FullCols = new[] { "department", "volume", "perimeter", "phase", "bbox", "walls" }, Accepts = new[] { "level", "placed" }, Items = Rooms, Singular = "room" },
             ["areas"] = new Spec { Cols = new[] { "id", "number", "name", "level", "area", "scheme", "status" }, FullCols = new[] { "perimeter" }, Accepts = new[] { "level", "placed" }, Items = Areas, Singular = "area" },
             ["spaces"] = new Spec { Cols = new[] { "id", "number", "name", "level", "area", "room", "status" }, FullCols = new[] { "volume", "phase" }, Accepts = new[] { "level", "placed" }, Items = Spaces, Singular = "space" },
             ["types"] = new Spec { Cols = new[] { "id", "category", "family", "name", "class" }, FullCols = new[] { "instances", "type_mark" }, Accepts = new[] { "category", "family", "for_element", "class" }, Items = Types, Singular = "type" },
@@ -143,7 +143,8 @@ namespace RevitMcpNext.Addin
 
             return ReadKit.Page(ctx, items, cols, item =>
             {
-                var row = new List<object>(item.Values.Take(baseCount));
+                // Costly full columns (room bbox/walls) are computed only for the rows on this page.
+                var row = new List<object>(item.Values.Take(baseCount).Select(v => v is Func<object> lazy ? lazy() : v));
                 while (row.Count < baseCount) row.Add(null);
                 foreach (string field in extraFields) row.Add(item.Element == null ? null : Rows.Field(item.Element, field, rowOptions));
                 return row;
@@ -525,11 +526,18 @@ namespace RevitMcpNext.Addin
             foreach (Room room in Spatial<Room>(run, BuiltInCategory.OST_Rooms))
             {
                 string name = SpatialName(room);
+                var spatial = new Lazy<RoomSpatial>(() => SafeSpatial(room));
                 yield return Row(room, room.Number + " " + name, room.Id.Value, room.Number, name, ReadKit.NameOf(doc, room.LevelId),
                     Units.Area(room.Area), SpatialStatus(room),
                     ReadKit.BipString(room, BuiltInParameter.ROOM_DEPARTMENT), Units.Volume(SafeVolume(room)), Units.Mm(SafePerimeter(room)),
-                    ReadKit.NameOf(doc, ReadKit.BipId(room, BuiltInParameter.ROOM_PHASE)));
+                    ReadKit.NameOf(doc, ReadKit.BipId(room, BuiltInParameter.ROOM_PHASE)),
+                    (Func<object>)(() => spatial.Value?.BoxMm()), (Func<object>)(() => spatial.Value?.WallSummary()));
             }
+        }
+
+        private static RoomSpatial SafeSpatial(Room room)
+        {
+            try { return RoomSpatial.Of(room); } catch (Autodesk.Revit.Exceptions.ApplicationException) { return null; }
         }
 
         private static double SafeVolume(SpatialElement element)
@@ -668,9 +676,8 @@ namespace RevitMcpNext.Addin
             var counts = new Dictionary<long, int>();
             FilteredElementCollector collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
             if (categories != null && categories.Count > 0) collector = collector.WherePasses(new ElementMulticategoryFilter(categories.ToList()));
-            foreach (ElementId id in collector.ToElementIds())
+            foreach (Element element in collector)
             {
-                Element element = doc.GetElement(id);
                 ElementId typeId;
                 try { typeId = element?.GetTypeId(); } catch { typeId = null; }
                 if (typeId == null || typeId == ElementId.InvalidElementId) continue;

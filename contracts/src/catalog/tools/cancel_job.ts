@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "control",
   annotations: W_IDEM,
   discriminator: null,
-  profiles: ["full"],
+  profiles: ["compact", "full"],
   properties: {
     id: S("Job id j# or request id w#."),
     reason: S("Why (logged)."),

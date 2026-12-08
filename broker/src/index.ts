@@ -61,7 +61,8 @@ const channels = new ChannelPool({ home: homeInfo.home, auth, settings, log, reg
 const resolver = new TargetResolver(registry, channels, log);
 const results = new ResultCache();
 const journal = new InflightJournal(homeInfo.home, log);
-const profile = (process.env.REVIT_MCP_NEXT_PROFILE ?? "").trim().toLowerCase() === "core" ? "core" : "full";
+const profileEnv = (process.env.REVIT_MCP_NEXT_PROFILE ?? "").trim().toLowerCase();
+const profile = profileEnv === "core" || profileEnv === "compact" ? profileEnv : "full";
 const structured = (process.env.REVIT_MCP_NEXT_STRUCTURED ?? "").trim() === "1";
 const codeExecution = startSettings.enableCodeExecution === true;
 const tools = new ToolRegistry(ALL_TOOL_MODULES, { profile, codeExecution });

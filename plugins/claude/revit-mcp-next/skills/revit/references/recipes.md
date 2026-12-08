@@ -20,6 +20,7 @@ Preconditions: a model is open. Change nothing unless the user asks.
 1. `status {}`
 2. `read_many {"calls":[{"tool":"check_model","args":{"check":"stats"}},{"tool":"check_model","args":{"check":"warnings"}},{"tool":"check_model","args":{"check":"readiness","scenarios":["all"]}},{"tool":"list","args":{"kind":"links"}},{"tool":"list","args":{"kind":"worksets"}}]}`
 3. Unused content: `check_model {"check":"purgeable"}` (may become a job: follow `next:`).
+   Design QA in one call: `check_model {"check":"design_qa","view":"Level 1"}` (unplaced or unenclosed rooms, duplicate elements, untagged doors/windows/rooms, viewports outside the titleblock). Each check has a `next` call; ask before deleting duplicates.
 4. Detail where needed: `find_elements {"category":["Walls"],"group_by":"type"}`, `check_model {"check":"warnings","severity":"error"}`.
 5. Look: `capture {}` (active view).
 
@@ -47,6 +48,7 @@ Preconditions: a project doc is the target. Units mm.
    `create_elements {"op":"wall","level":"Level 1","points":[[0,0],[12000,0],[12000,8000],[0,8000]],"closed":true,"type":"Generic - 200mm","top":"Level 2"}`
    Interior wall:
    `create_elements {"op":"wall","level":"Level 1","start":[6000,0],"end":[6000,8000],"type":"Generic - 200mm","top":"Level 2"}`
+   A parallel wall 3 m to the left: `modify_elements {"op":"offset","ids":["<wall id>"],"distance":3000}`; run a wall to a grid or another wall: `modify_elements {"op":"trim_extend","ids":["<wall id>"],"with":"B"}`.
    Upper storey: find the Level 1 walls, then copy them to Level 2 in one call:
    `find_elements {"category":["Walls"],"level":"Level 1"}` -> `r4`
    `modify_elements {"op":"copy","from":"r4","levels":["Level 2"]}`
@@ -96,6 +98,9 @@ Common errors: NOT_FOUND on a type (use the name from step 1), NAME_TAKEN on a l
    A view can be on only one sheet: UNSUPPORTED_OP. Duplicate it onto the sheet instead:
    `edit_views {"op":"duplicate","view":"Level 1","mode":"dependent","name":"Level 1 - Part A","sheet":"A103"}`
 6. Change the titleblock later: `edit_sheets {"op":"set_titleblock","sheets":["A101","A102"],"titleblock":"A1 metric"}`
+   Tidy a sheet (places the listed views first, then packs everything in rows inside the titleblock):
+   `edit_sheets {"op":"auto_layout","sheet":"A101","views":["Level 1","Door Schedule"]}`
+   A `warn: PARTIAL_RESULT` names views on another sheet (skipped) or too big for the sheet, with a suggested scale: `edit_views {"op":"set","view":"Level 1","scale":200}`, then auto_layout again.
 7. Verify: `capture {"view":"A101"}` and `list {"kind":"sheets"}` (views column).
 
 All in one undo step (`$0.sheet`, `$1.view` are the named outputs):
@@ -115,6 +120,7 @@ Revisions: `edit_sheets {"op":"revision_create","description":"Issue 2","date":"
 3. Grid dimension string: get grid ids with `list {"kind":"grids"}`, then
    `annotate {"op":"dimension","view":"Level 1","ids":["301001","301002","301003"],"start":[0,-2000],"end":[12000,-2000]}`
    The dimension line runs from start to end; put it outside the building.
+   Or let the server do it: `annotate {"op":"auto_dimension","view":"Level 1","target":"grids"}` (chain per grid direction, 1500 mm outside, plus an overall dimension), `"target":"walls"` (chain through unique wall lines; `"mode":"faces"` for faces), `"target":"rooms"` (interior width and depth per room).
 4. Wall thickness: `annotate {"op":"dimension","view":"Level 1","ids":["304601"],"mode":"faces","start":[3000,-500],"end":[3000,500]}`
    Precise references: `describe_elements {"ids":["308000"]}` on an existing dimension shows its `refs`; pass `refs` instead of `ids`.
 5. Text note: `annotate {"op":"text","view":"Level 1","at":[500,9000],"text":"Existing stair to remain"}`
@@ -174,6 +180,12 @@ Long editing session on the family doc itself:
 
 Errors: NEEDS_TYPES (add `types`), PARAM_HAS_FORMULA (the value comes from a formula), FORMULA_INVALID, NOT_EDITABLE_FAMILY (system or in-place family), PARAM_IN_USE (remove_param while used).
 
+Simple family geometry (mm, family origin; works with `family=` or `doc`):
+`edit_family {"op":"add_ref_plane","doc":"#3","start":[-500,0],"end":[500,0],"name":"Front"}`
+`edit_family {"op":"add_extrusion","doc":"#3","rect":[-400,-300,800,600],"height":750,"material":"Oak"}` (desk body; `"solid":false` makes a void, `"offset":730` lifts the profile)
+
+Project parameter (no shared parameter file needed): `edit_types {"op":"add_project_param","name":"Fire Rating","categories":["Doors"]}`; then fill it with `set_parameters` (recipe 7).
+
 ---
 
 ## 7. Bulk parameter changes from a query
@@ -189,6 +201,8 @@ Errors: NEEDS_TYPES (add `types`), PARAM_HAS_FORMULA (the value comes from a for
 5. Numbering with templates: `{Param}` copies a value, `{n}` counts 1, 2, 3 in order:
    `set_parameters {"filter":{"category":["Doors"],"level":"Level 1"},"values":{"Mark":"{Level}-D{n}"}}`
 6. Different value per element: `set_parameters {"rows":[{"id":"304512","values":{"Mark":"D1"}},{"id":"304513","values":{"Mark":"D2"}}]}`
+   Spatial numbering: `modify_elements {"op":"renumber","from":"r3","prefix":"D-","pad":2}` (left to right; `"order":"by_room"` gives `<room number>-1`, `-2` per room).
+   Copy values from one element: `modify_elements {"op":"copy_parameters","source":"304512","from":"r3","params":["Fire Rating","Comments"]}`
 7. Type parameter (changes every instance of those types): `set_parameters {"from":"r3","on":"type","values":{"Fire Rating":"EI60"}}`
 8. Project information: `set_parameters {"ids":["project_info"],"values":{"Project Number":"2026-017"}}`
 9. Verify: `find_elements {"from":"r3","fields":["Mark","Fire Rating"]}` and `get_changes {"since":"last"}`.

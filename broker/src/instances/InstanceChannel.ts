@@ -414,12 +414,10 @@ export class InstanceChannel {
         case "response": {
           const r = outcome.response;
           if (!r.ok && (r.code === "AUTH_MISMATCH" || r.code === "AUTH_REQUIRED") && !authRetried) {
-            // Auth is checked before the ledger or queue is touched, so a resend is safe (D2 §3.2).
+            // Auth is checked before the ledger or queue is touched, so a resend is safe (D2 §3.2). Keep the
+            // requestId: the caller's w# and the inflight journal are keyed by it.
             authRetried = true;
-            if (this.deps.auth.reload()) {
-              request.requestId = ulid();
-              continue;
-            }
+            if (this.deps.auth.reload()) continue;
           }
           return { response: r, retried: retried || authRetried };
         }
@@ -541,7 +539,12 @@ export class InstanceChannel {
           return;
         }
         deciding = true;
-        void this.failFast(ex, request, decision).then((response) => {
+        // A throw in failFast (e.g. an odd dialogs payload) must not leave `deciding` stuck, which would turn fail-fast
+        // off for the rest of the call: treat it as "keep waiting".
+        void this.failFast(ex, request, decision).catch((error: unknown) => {
+          this.deps.log.warn("fail_fast_error", { reqId: request.requestId, op: request.op, error: (error as Error)?.message ?? String(error) });
+          return null;
+        }).then((response) => {
           deciding = false;
           if (settled) return;
           if (!response) {
@@ -578,8 +581,10 @@ export class InstanceChannel {
   private async dialogDetails(details: Record<string, unknown>): Promise<Record<string, unknown>> {
     const r = await this.control("dialogs", {}, 2_500);
     if (!r.ok || !Array.isArray(r.data) || r.data.length === 0) return details;
-    const dialogs = (r.data as DialogInfo[]).filter((d) => !d.ours);
-    const d = dialogs.find((x) => x.title === details.title) ?? dialogs[0] ?? (r.data as DialogInfo[])[0]!;
+    const all = (r.data as (DialogInfo | null)[]).filter((d): d is DialogInfo => !!d && typeof d === "object");
+    if (all.length === 0) return details;
+    const dialogs = all.filter((d) => !d.ours);
+    const d = dialogs.find((x) => x.title === details.title) ?? dialogs[0] ?? all[0]!;
     return {
       ...details,
       title: d.title || details.title,

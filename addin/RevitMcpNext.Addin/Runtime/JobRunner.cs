@@ -314,15 +314,15 @@ namespace RevitMcpNext.Addin
                     return true;
                 }
 
-                if (job.Context != null)
-                {
-                    job.Context.PrepareForJobStep(app, StepBudget);
-                    RequestContext.Current = job.Context;
-                }
-
                 StepResult result;
                 try
                 {
+                    // Inside the try: a closed target doc (TARGET_CLOSED) must finish the job, not re-raise it forever.
+                    if (job.Context != null)
+                    {
+                        job.Context.PrepareForJobStep(app, StepBudget);
+                        RequestContext.Current = job.Context;
+                    }
                     result = step(new JobStep(job, app, job.StepsRun)) ?? StepResult.Next();
                 }
                 catch (OpException ex)
@@ -460,7 +460,7 @@ namespace RevitMcpNext.Addin
                 job.CurrentStep = null;
                 job.Steps.Clear();
             }
-            Persist(job);
+            Persist(job, background: state != JobStates.Interrupted);
             job.Completion.TrySetResult(response);
             try
             {
@@ -472,17 +472,32 @@ namespace RevitMcpNext.Addin
             }
         }
 
-        private void Persist(JobRecord job)
+        /// <summary>Writes the terminal record; synchronously at shutdown (Interrupted), where a background write could be lost.</summary>
+        private void Persist(JobRecord job, bool background)
         {
             if (_home == null || _identity == null) return;
             try
             {
                 string path = _home.JobFile(_identity.InstanceId, job.JobId);
                 string json = JsonWireCodec.Serialize(job.ToStatus().ToWire());
-                if (!AtomicFile.WriteAllText(path, json, out string error))
+                // The write-through flush and its sharing-violation retries must not stall the Revit UI thread; the
+                // in-memory record answers job_status long before anyone reads this file.
+                string jobId = job.JobId;
+                Action write = () =>
                 {
-                    DiagnosticsLogger.Warn("jobs", "Could not persist job " + job.JobId + ": " + error);
-                }
+                    try
+                    {
+                        if (!AtomicFile.WriteAllText(path, json, out string error))
+                        {
+                            DiagnosticsLogger.Warn("jobs", "Could not persist job " + jobId + ": " + error);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        DiagnosticsLogger.Warn("jobs", "Could not persist job " + jobId + ": " + ex.Message);
+                    }
+                };
+                if (background) Task.Run(write); else write();
             }
             catch (Exception ex)
             {

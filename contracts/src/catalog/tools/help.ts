@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "control",
   annotations: RO_IDEM,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     tool: S("Tool name."),
     op: S("Op name."),

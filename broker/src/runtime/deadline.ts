@@ -79,13 +79,19 @@ export class Deadline {
   async sleep(ms: number): Promise<boolean> {
     const wait = Math.min(ms, this.remaining());
     if (wait <= 0 || this.aborted) return false;
+    const parent = this.parent;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, wait);
-      timer.unref?.();
-      this.parent?.addEventListener("abort", () => {
+      // Polling loops sleep hundreds of times on one call's signal: detach the listener when the timer wins.
+      const onAbort = () => {
         clearTimeout(timer);
         resolve();
-      }, { once: true });
+      };
+      const timer = setTimeout(() => {
+        parent?.removeEventListener("abort", onAbort);
+        resolve();
+      }, wait);
+      timer.unref?.();
+      parent?.addEventListener("abort", onAbort, { once: true });
     });
     return !this.expired;
   }

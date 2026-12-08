@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "write",
   annotations: WD_OPEN,
   discriminator: "op",
-  profiles: ["full"],
+  profiles: ["compact", "full"],
   properties: {
     comment: S("sync: comment."),
     relinquish: B("sync: relinquish everything after. Default true."),

@@ -16,7 +16,7 @@ namespace RevitMcpNext.Addin
     /// purgeable (one GetUnusedElements pass filtered by CanDeleteElement) and clashes (exact element pairs between two
     /// sets, optionally against a linked model, with a penetration tolerance in mm).
     /// </summary>
-    internal static class CheckModelOps
+    internal static partial class CheckModelOps
     {
         // ---------------------------------------------------------------------------------------------------------
         // stats
@@ -611,7 +611,7 @@ namespace RevitMcpNext.Addin
             bool partial = false;
             for (; index < aElements.Count; index++)
             {
-                if (ctx.ShouldYield(index - start) && index > start)
+                if (index > start && ctx.ShouldYieldNow())
                 {
                     partial = true;
                     break;

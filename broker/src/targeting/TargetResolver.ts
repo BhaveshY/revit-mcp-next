@@ -83,13 +83,19 @@ export class TargetResolver {
   async world(session: Session, deadline: Deadline, fresh = false, instanceFilter?: unknown): Promise<World> {
     let live = await this.registry.list();
     if (fresh && live.length > 0) {
+      let missed = false;
       await Promise.all(
         live.map(async (info) => {
-          if (deadline.remaining() < 1_000) return;
-          await this.channels.get(info).snapshot(800).catch(() => null);
+          if (deadline.remaining() < 1_000) {
+            missed = true;
+            return;
+          }
+          if (!(await this.channels.get(info).snapshot(800).catch(() => null))) missed = true;
         })
       );
-      live = await this.registry.list({ maxAgeMs: 0 });
+      // Every fresh snapshot already patched the cached list (registry.updateSnapshot); rescan the registration
+      // files from disk only when some instance did not answer.
+      live = await this.registry.list(missed ? { maxAgeMs: 0 } : {});
     }
     this.channels.sync(live);
     const filter = parseInstanceFilter(instanceFilter);

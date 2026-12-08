@@ -183,6 +183,9 @@ export class InflightJournal {
     return { entry, outcome, state: String(outcome.state), text: `${what} ended ${outcome.state}; nothing of it is in the model` };
   }
 
+  /** mkdir once per broker, not twice per write (each call is a filesystem round trip, slower under antivirus). */
+  private dirReady = false;
+
   private persist(): Promise<void> {
     this.dirty = true;
     this.writing = this.writing.then(() => this.flush());
@@ -199,7 +202,10 @@ export class InflightJournal {
         await unlink(this.path).catch(() => undefined);
         return;
       }
-      await mkdir(inflightDir(this.home), { recursive: true });
+      if (!this.dirReady) {
+        await mkdir(inflightDir(this.home), { recursive: true });
+        this.dirReady = true;
+      }
       const tmp = `${this.path}.${process.pid}.${Date.now().toString(36)}.tmp`;
       await writeFile(tmp, JSON.stringify({ brokerPid: this.brokerPid, startMs: this.startMs, entries }), "utf8");
       let lastError: unknown = null;
@@ -219,6 +225,7 @@ export class InflightJournal {
       throw lastError;
     } catch (error) {
       // The previous journal stays; the write itself is still reconciled in-process.
+      this.dirReady = false; // the folder may have been removed: recreate it on the next flush
       this.stats.persistFailures += 1;
       this.log.warn("inflight_journal", { change: "persist_failed", error });
     }

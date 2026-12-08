@@ -366,7 +366,7 @@ namespace RevitMcpNext.Addin.Ipc
                 {
                     // A replay of a write we already accepted: return its outcome (never execute twice).
                     Task<LedgerEntry> completion = lease.Entry.Completion.Task;
-                    Task finished = await Task.WhenAny(completion, Task.Delay(Math.Max(1, request.TimeoutMs), cancellationToken)).ConfigureAwait(false);
+                    Task finished = await WhenDoneOrTimeout(completion, Math.Max(1, request.TimeoutMs), cancellationToken).ConfigureAwait(false);
                     if (ReferenceEquals(finished, completion) && completion.Result?.Response != null) return completion.Result.Response;
                     return BridgeResponse.Failure(request.RequestId, ErrorCodes.WriteStillRunning,
                         "The write " + request.Op + " with this requestId is still running.",
@@ -386,7 +386,7 @@ namespace RevitMcpNext.Addin.Ipc
                 }
                 Task<BridgeResponse> completion = item.Completion.Task;
                 int maxWaitMs = Math.Max(1, request.TimeoutMs) + RunningGraceMs;
-                Task finished = await Task.WhenAny(completion, Task.Delay(maxWaitMs, cancellationToken)).ConfigureAwait(false);
+                Task finished = await WhenDoneOrTimeout(completion, maxWaitMs, cancellationToken).ConfigureAwait(false);
 
                 BridgeResponse response;
                 if (ReferenceEquals(finished, completion))
@@ -410,14 +410,40 @@ namespace RevitMcpNext.Addin.Ipc
                     {
                         _ = completion.ContinueWith(task =>
                         {
-                            if (task.Status == TaskStatus.RanToCompletion) _ledger.Complete(request.RequestId, task.Result);
+                            if (task.Status == TaskStatus.RanToCompletion) CompleteLedger(request.RequestId, task.Result);
                         }, TaskScheduler.Default);
                     }
                     return response;
                 }
 
-                if (recorded) _ledger.Complete(request.RequestId, response);
+                if (recorded) CompleteLedger(request.RequestId, response);
                 return response;
+            }
+        }
+
+        /// <summary>
+        /// Records a write's outcome. A write handed to a job answers "running as a job" first; the ledger entry is
+        /// completed again when that job ends, so get_request_result never reports it running forever.
+        /// </summary>
+        private void CompleteLedger(string requestId, BridgeResponse response)
+        {
+            _ledger.Complete(requestId, response);
+            string jobId = response?.Job?.JobId;
+            if (_jobs == null || string.IsNullOrEmpty(jobId) || JobStates.IsTerminal(response.Job.State)) return;
+            _jobs.WhenDone(jobId).ContinueWith(task =>
+            {
+                if (task.Status == TaskStatus.RanToCompletion && task.Result != null) _ledger.Complete(requestId, task.Result);
+            }, TaskScheduler.Default);
+        }
+
+        /// <summary>Task.WhenAny with a delay that is cancelled once the work wins, so finished requests leave no timer behind.</summary>
+        private static async Task<Task> WhenDoneOrTimeout(Task completion, int timeoutMs, CancellationToken cancellationToken)
+        {
+            using (var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                Task finished = await Task.WhenAny(completion, Task.Delay(timeoutMs, timer.Token)).ConfigureAwait(false);
+                timer.Cancel();
+                return finished;
             }
         }
 

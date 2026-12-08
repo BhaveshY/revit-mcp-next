@@ -18,7 +18,11 @@ export class HealthPoller {
   private polling = false;
   private last: HealthSample | null = null;
 
-  constructor(private readonly fetch: HealthFetch, private readonly intervalMs = 1_000) {}
+  /**
+   * The first sample waits `firstDelayMs`: most calls finish well before that and so cost no control round trip, while
+   * fail-fast (which needs several samples) starts at most that much later.
+   */
+  constructor(private readonly fetch: HealthFetch, private readonly intervalMs = 1_000, private readonly firstDelayMs = 400) {}
 
   latest(): HealthSample | null {
     return this.last;
@@ -27,7 +31,7 @@ export class HealthPoller {
   /** Subscribe; polling runs while at least one subscriber exists. Returns the unsubscribe function. */
   subscribe(listener: (sample: HealthSample) => void): () => void {
     this.listeners.add(listener);
-    if (!this.timer) this.schedule(0);
+    if (!this.timer && !this.polling) this.schedule(this.firstDelayMs);
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0 && this.timer) {

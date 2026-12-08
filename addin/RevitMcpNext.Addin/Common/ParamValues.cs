@@ -275,9 +275,9 @@ namespace RevitMcpNext.Addin
         private static ElementId ToElementId(Parameter parameter, object value, string name, string param)
         {
             if (value == null) return ElementId.InvalidElementId;
-            long? id = Wire.ToLong(value is string s ? s.Trim() : value);
-            if (id.HasValue) return new ElementId(id.Value);
             string text = Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+            long? id = Wire.ToLong(value is string s ? s.Trim() : value) ?? RevitMcpNext.Addin.Resolve.LabelledId(text);
+            if (id.HasValue) return new ElementId(id.Value);
             if (text.Length == 0 || text.Equals("none", StringComparison.OrdinalIgnoreCase) || text.Equals("<none>", StringComparison.OrdinalIgnoreCase))
             {
                 return ElementId.InvalidElementId;
@@ -308,7 +308,53 @@ namespace RevitMcpNext.Addin
                 List<Element> sameClass = new FilteredElementCollector(doc).OfClass(type).ToElements().ToList();
                 return RevitMcpNext.Addin.Resolve.Single(sameClass, e => e.Name, text, param, type.Name).Id;
             }
-            throw OpException.InvalidArgs(param, "'" + name + "' needs an element id, got '" + text + "'");
+            // <None> today: resolve by what the parameter points at (its name/token), then by a unique name among the
+            // usual targets of ElementId parameters.
+            string label = ((parameter.Definition?.Name ?? string.Empty) + " " + (bip.HasValue ? bip.Value.ToString() : string.Empty)).ToLowerInvariant();
+            foreach (KeyValuePair<string, Func<Document, IEnumerable<Element>>> pool in ElementIdPools)
+            {
+                if (!PoolMatches(pool.Key, label)) continue;
+                List<Element> candidates = pool.Value(doc).ToList();
+                if (candidates.Count > 0) return RevitMcpNext.Addin.Resolve.Single(candidates, e => e.Name, text, param, pool.Key).Id;
+            }
+            var hits = new List<Element>();
+            var seen = new List<string>();
+            foreach (KeyValuePair<string, Func<Document, IEnumerable<Element>>> pool in ElementIdPools)
+            {
+                List<Element> found = pool.Value(doc).Where(e => RevitMcpNext.Addin.Resolve.Eq(e.Name, text)).ToList();
+                if (found.Count > 0) seen.Add(pool.Key);
+                hits.AddRange(found);
+            }
+            if (hits.Count == 1) return hits[0].Id;
+            if (hits.Count > 1) throw OpException.Ambiguous(param, "element", text, hits.Select(e => e.Name + " (id " + e.Id.Value.ToString(CultureInfo.InvariantCulture) + ")"));
+            throw OpException.InvalidArgs(param, "'" + name + "' needs an element id; '" + text + "' is not the name of a level, material, phase, view template, scope box, design option, fill or line pattern");
+        }
+
+        /// <summary>Targets of ElementId parameters, keyed by the word that names them in a parameter name or token.</summary>
+        private static readonly List<KeyValuePair<string, Func<Document, IEnumerable<Element>>>> ElementIdPools = new List<KeyValuePair<string, Func<Document, IEnumerable<Element>>>>
+        {
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("level", d => new FilteredElementCollector(d).OfClass(typeof(Level)).ToElements()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("material", d => new FilteredElementCollector(d).OfClass(typeof(Material)).ToElements()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("phase", d => new FilteredElementCollector(d).OfClass(typeof(Phase)).ToElements()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("template", d => new FilteredElementCollector(d).OfClass(typeof(View)).Cast<View>().Where(v => v.IsTemplate).Cast<Element>().ToList()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("scope box", d => new FilteredElementCollector(d).OfCategory(BuiltInCategory.OST_VolumeOfInterest).WhereElementIsNotElementType().ToElements()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("design option", d => new FilteredElementCollector(d).OfClass(typeof(DesignOption)).ToElements()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("fill pattern", d => new FilteredElementCollector(d).OfClass(typeof(FillPatternElement)).ToElements()),
+            new KeyValuePair<string, Func<Document, IEnumerable<Element>>>("line pattern", d => new FilteredElementCollector(d).OfClass(typeof(LinePatternElement)).ToElements()),
+        };
+
+        private static bool PoolMatches(string pool, string label)
+        {
+            switch (pool)
+            {
+                case "template": return label.Contains("template");
+                case "scope box": return label.Contains("scope box") || label.Contains("volume_of_interest");
+                case "design option": return label.Contains("design option") || label.Contains("design_option");
+                case "fill pattern": return label.Contains("fill pattern") || label.Contains("fill_pattern") || label.Contains("surface pattern") || label.Contains("cut pattern");
+                case "line pattern": return label.Contains("line pattern") || label.Contains("line_pattern");
+                case "phase": return label.Contains("phase");
+                default: return false;
+            }
         }
 
         private static bool IsLevelParameter(BuiltInParameter? bip, Parameter parameter)

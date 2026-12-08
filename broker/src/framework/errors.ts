@@ -3,6 +3,7 @@
 
 import { byName, ERRORS, fullProperties } from "@revit-mcp-next/contracts/catalog";
 import { canonicalErrorCode, type FixTemplate } from "@revit-mcp-next/contracts/errors";
+import { canonValue, editDistance } from "./normalize.js";
 
 export interface FixContext {
   code: string;
@@ -13,6 +14,8 @@ export interface FixContext {
   args: Record<string, unknown>;
   details: Record<string, unknown> | null | undefined;
   doc: { n?: number | null; title?: string | null; year?: number | null } | null | undefined;
+  /** Tools listed in the active profile (compact/core): unlisted targets are wrapped in read_many/change_set. */
+  listedNames?: ReadonlySet<string>;
 }
 
 export interface RenderedFix {
@@ -106,6 +109,32 @@ function discriminatorOf(tool: string): string | null {
   return byName.get(tool)?.discriminator ?? null;
 }
 
+function toolEnumFor(tool: string, param: string): string[] {
+  const items = byName.get(tool)?.properties[param]?.items as { properties?: Record<string, { enum?: string[] }> } | undefined;
+  return items?.properties?.tool?.enum ?? [];
+}
+
+/**
+ * Format a call to `tool`, wrapping it in read_many or change_set when `listedNames` is set and `tool` is not listed
+ * in the active profile. Returns null when the tool is neither listed nor wrappable in this profile.
+ */
+function formatForProfile(tool: string, args: Record<string, unknown>, listedNames?: ReadonlySet<string>): string | null {
+  if (!listedNames || listedNames.has(tool)) return formatCall(tool, args, discriminatorOf(tool));
+  const spec = byName.get(tool);
+  if (!spec) return null;
+  const op = spec.discriminator ? String(args[spec.discriminator] ?? spec.defaultOp ?? "") : "";
+  const opSpec = spec.ops[op];
+  if (!opSpec) return null;
+  if (listedNames.has("read_many") && opSpec.meta.kind === "read" && toolEnumFor("read_many", "calls").includes(tool)) {
+    return formatCall("read_many", { calls: [{ tool, args }] });
+  }
+  if (listedNames.has("change_set") && opSpec.meta.cs && toolEnumFor("change_set", "ops").includes(tool)) {
+    const rest = Object.fromEntries(Object.entries(args).filter(([k]) => k !== spec.discriminator));
+    return formatCall("change_set", { ops: [{ tool, ...(op ? { op } : {}), ...rest }] });
+  }
+  return null;
+}
+
 function renderTemplate(template: FixTemplate, ctx: FixContext): RenderedFix | null {
   try {
     if (!conditionHolds(template, ctx)) return null;
@@ -115,7 +144,9 @@ function renderTemplate(template: FixTemplate, ctx: FixContext): RenderedFix | n
         const tool = interpolateString(template.tool, ctx);
         const args = typeof template.args === "string" ? interpolateValue(template.args, ctx) : interpolateValue(template.args, ctx);
         if (!args || typeof args !== "object" || Array.isArray(args)) return null;
-        return { fix: `${formatCall(tool, args as Record<string, unknown>, discriminatorOf(tool))}${note}` };
+        const call = formatForProfile(tool, args as Record<string, unknown>, ctx.listedNames);
+        if (!call) return null;
+        return { fix: `${call}${note}` };
       }
       case "same_call_with": {
         const set = interpolateValue(template.set, ctx) as Record<string, unknown>;
@@ -128,14 +159,16 @@ function renderTemplate(template: FixTemplate, ctx: FixContext): RenderedFix | n
           const props = fullProperties(spec);
           if (Object.keys(set).some((k) => !(k in props))) return null;
         }
-        const call = formatCall(ctx.tool, { ...ctx.args, ...set }, discriminatorOf(ctx.tool));
+        const call = formatForProfile(ctx.tool, { ...ctx.args, ...set }, ctx.listedNames);
+        if (!call) return null;
         if (call.length > MAX_CALL_CHARS) return { fix: `repeat the same ${ctx.tool} call${Object.keys(set).length ? ` with ${JSON.stringify(set)}` : ""}${note}` };
         return { fix: `${call}${note}` };
       }
       case "same_call_without": {
         const args = { ...ctx.args };
         for (const k of template.drop) delete args[k];
-        const call = formatCall(ctx.tool, args, discriminatorOf(ctx.tool));
+        const call = formatForProfile(ctx.tool, args, ctx.listedNames);
+        if (!call) return null;
         if (call.length > MAX_CALL_CHARS) return { fix: `repeat the same ${ctx.tool} call without ${template.drop.join(", ")}${note}` };
         return { fix: `${call}${note}` };
       }
@@ -143,7 +176,8 @@ function renderTemplate(template: FixTemplate, ctx: FixContext): RenderedFix | n
         const options = optionList(ctx.details);
         if (options.length === 0) return null;
         const base = template.base ? (interpolateValue(template.base, ctx) as Record<string, unknown>) : template.tool === ctx.tool ? { ...ctx.args } : {};
-        const call = formatCall(template.tool, { ...base, [template.arg]: options[0]!.value }, discriminatorOf(template.tool));
+        const call = formatForProfile(template.tool, { ...base, [template.arg]: options[0]!.value }, ctx.listedNames);
+        if (!call) return null;
         return { fix: `${call}${options.length > 1 ? " (or another option)" : ""}${note}`, options: options.map((o, i) => `${i + 1}) ${o.label}`) };
       }
       case "ask":
@@ -192,9 +226,96 @@ function firstRenderable(templates: FixTemplate | FixTemplate[] | undefined, ctx
   return null;
 }
 
+// ------------------------------------------------------------------------------------------------ enrichment
+
+const FAILURE_CAUSES: Array<[RegExp, string]> = [
+  [/too short|short (curve|line|segment)|curve length|shortcurvetolerance|too small|tiny|degenerate|zero[- ]length|coincident points/i, "short_segment"],
+  [/self[- ]?intersect|intersects itself|crosses itself|overlapping (lines|curves)|not (a )?closed|open loop|loop is open|discontinu|curve loop|lines? (are|is) not continuous|must form a closed/i, "bad_loop"],
+  [/already (placed )?(on|in) (a|another|the) sheet|already placed on|already has a viewport|cannot be added to the sheet|can't be placed on (the|a) sheet|already on sheet/i, "on_sheet"],
+  [/view template|controlled by (the |a )?template|template controls/i, "template"],
+];
+
+function failureText(details: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const k of ["apiMessage", "message", "reason", "hint"]) if (typeof details[k] === "string") parts.push(details[k] as string);
+  const failures = details.failures;
+  if (Array.isArray(failures)) for (const f of failures) parts.push(typeof f === "string" ? f : f && typeof f === "object" ? String((f as Record<string, unknown>).text ?? (f as Record<string, unknown>).message ?? "") : "");
+  return parts.join(" | ");
+}
+
+/** Largest span of the call's unit-less lengths (points, start/end, height) in the call's numbers; null when none. */
+export function lengthSpan(args: Record<string, unknown>): number | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const visit = (v: unknown) => {
+    if (Array.isArray(v) && v.length >= 2 && v.length <= 3 && v.every((n) => typeof n === "number")) {
+      xs.push(v[0] as number);
+      ys.push(v[1] as number);
+    } else if (Array.isArray(v)) for (const item of v) visit(item);
+  };
+  for (const k of ["points", "start", "end", "loops", "boundary", "profile", "path"]) if (args[k] !== undefined) visit(args[k]);
+  if (xs.length >= 2) return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  return null;
+}
+
+/** True when a call without units has lengths that look like meters (a span under 50 "mm"). */
+export function looksLikeMeters(args: Record<string, unknown>): boolean {
+  if (args.units !== undefined) return false;
+  const span = lengthSpan(args);
+  return span !== null && span > 0 && span < 50;
+}
+
+/**
+ * Structured hints derived from what the call and the error already carry, so the catalog templates can render a
+ * concrete fix: Revit failure causes, a corrected values key for a misspelled parameter.
+ */
+function enrich(ctx: FixContext, code: string): FixContext {
+  const details = ctx.details ?? {};
+  if (code === "REVIT_TRANSACTION_ROLLED_BACK" || code === "REVIT_REFUSED") {
+    const text = failureText(details);
+    const hit = FAILURE_CAUSES.find(([re]) => re.test(text));
+    if (!hit || details.cause !== undefined) return ctx;
+    const extra: Record<string, unknown> = { cause: hit[1] };
+    if (hit[1] === "short_segment" && looksLikeMeters(ctx.args) && byName.get(ctx.tool) && "units" in fullProperties(byName.get(ctx.tool)!)) extra.units_suspect = "yes";
+    if (hit[1] === "template" && details.view === undefined && typeof ctx.args.view === "string") extra.view = ctx.args.view;
+    return { ...ctx, details: { ...details, ...extra } };
+  }
+  if (code === "NOT_FOUND" && details.kind === "parameter" && details.alternative === undefined) {
+    const closest = Array.isArray(details.closest) ? details.closest : [];
+    const wrong = typeof details.value === "string" ? details.value : null;
+    const best = typeof closest[0] === "string" ? closest[0] : null;
+    if (!wrong || !best || wrong === best || !isPlausibleTypo(wrong, best)) return ctx;
+    const rename = (values: unknown): unknown => {
+      if (!values || typeof values !== "object" || Array.isArray(values) || !(wrong in (values as Record<string, unknown>))) return values;
+      return Object.fromEntries(Object.entries(values as Record<string, unknown>).map(([k, v]) => [k === wrong ? best : k, v]));
+    };
+    let args: Record<string, unknown> | null = null;
+    if (ctx.args.values && typeof ctx.args.values === "object" && wrong in (ctx.args.values as Record<string, unknown>)) args = { ...ctx.args, values: rename(ctx.args.values) };
+    else if (Array.isArray(ctx.args.rows) && ctx.args.rows.some((r) => r && typeof r === "object" && wrong in (((r as Record<string, unknown>).values ?? {}) as Record<string, unknown>)))
+      args = { ...ctx.args, rows: ctx.args.rows.map((r) => (r && typeof r === "object" ? { ...(r as Record<string, unknown>), values: rename((r as Record<string, unknown>).values) } : r)) };
+    if (!args || JSON.stringify(args).length > 1_200) return ctx;
+    return { ...ctx, details: { ...details, alternative: { tool: ctx.tool, args } } };
+  }
+  return ctx;
+}
+
+/** True only when `candidate` is genuinely close to `wrong` (avoids rewriting an unrelated param name blindly). */
+function isPlausibleTypo(wrong: string, candidate: string): boolean {
+  const a = canonValue(wrong);
+  const b = canonValue(candidate.replace(/\s*\[[^\]]+\]\s*$/, ""));
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const shorter = Math.min(a.length, b.length);
+  const longer = Math.max(a.length, b.length);
+  if (shorter >= 4 && shorter / longer >= 0.7 && (b.includes(a) || a.includes(b))) return true;
+  const maxDist = longer >= 8 ? 3 : longer >= 5 ? 2 : 1;
+  return editDistance(a, b) <= maxDist;
+}
+
 /** Render the fix line (and options) for an error code. */
-export function renderFix(ctx: FixContext): RenderedFix {
-  const code = canonicalErrorCode(ctx.code);
+export function renderFix(input: FixContext): RenderedFix {
+  const code = canonicalErrorCode(input.code);
+  const ctx = enrich(input, code);
   const spec = ERRORS[code];
   if (!spec) return { fix: formatCall("help", { topic: code }) };
   const main = firstRenderable(spec.fix, { ...ctx, code }) ?? { fix: formatCall("help", { topic: code }) };

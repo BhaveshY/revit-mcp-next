@@ -43,7 +43,9 @@ namespace RevitMcpNext.Addin
             "edit_family.add_type",
             "edit_family.rename_type",
             "edit_family.delete_type",
-            "edit_family.set_category"
+            "edit_family.set_category",
+            "edit_family.add_ref_plane",
+            "edit_family.add_extrusion"
         };
 
         internal static bool IsFamilyEditKey(string key) => key != null && FamilyEditKeys.Contains(key);

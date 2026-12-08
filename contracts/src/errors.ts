@@ -55,6 +55,18 @@ export interface ErrorSpec {
 const has = (path: string): FixCondition => ({ path });
 const eq = (path: string, equals: unknown): FixCondition => ({ path, equals });
 
+/**
+ * Concrete fixes for recognizable Revit failures (REVIT_TRANSACTION_ROLLED_BACK, REVIT_REFUSED). The broker reads the
+ * failure text and sets details.cause (and details.units_suspect when unit-less lengths look like meters).
+ */
+const REVIT_FAILURE_FIXES: FixTemplate[] = [
+  { kind: "same_call_with", when: has("details.units_suspect"), set: { units: "m" }, note: "Revit found a segment too short; the numbers look like meters. If they are meters keep units:'m', if they are mm make the segments longer" },
+  { kind: "call", when: eq("details.cause", "short_segment"), tool: "help", args: { tool: "${tool}", op: "${op}" }, note: "a segment is shorter than Revit allows (about 1 mm); lengths are mm unless units is set, so meters need units:'m' or x1000" },
+  { kind: "call", when: eq("details.cause", "bad_loop"), tool: "help", args: { tool: "${tool}", op: "${op}" }, note: "the outline must be one closed loop that does not cross itself: list the corners in order around the outline, no repeats" },
+  { kind: "call", when: eq("details.cause", "on_sheet"), tool: "edit_views", args: { op: "duplicate", view: "${args.view}" }, note: "a view can be on one sheet only; place the duplicate instead" },
+  { kind: "call", when: eq("details.cause", "template"), tool: "edit_views", args: { op: "set", view: "${details.view}", template: "none" }, note: "the view template controls this; detaches it from this view only" },
+];
+
 export const ERROR_SPECS: ErrorSpec[] = [
   // ---------------------------------------------------------------- transport, instances, auth
   {
@@ -363,15 +375,15 @@ export const ERROR_SPECS: ErrorSpec[] = [
     code: "REVIT_TRANSACTION_ROLLED_BACK",
     meaning: "Revit rolled the change back; the failures are listed.",
     nothingChanged: true,
-    details: "failures[] {text, ids}",
-    fix: { kind: "call", tool: "help", args: { tool: "${tool}", op: "${op}" }, note: "then repeat the call with the named element or parameter fixed" },
+    details: "failures[] {text, ids}; the broker adds cause (short_segment, bad_loop, on_sheet, template) from the failure text",
+    fix: [...REVIT_FAILURE_FIXES, { kind: "call", tool: "help", args: { tool: "${tool}", op: "${op}" }, note: "then repeat the call with the named element or parameter fixed" }],
   },
   {
     code: "REVIT_REFUSED",
     meaning: "The Revit API refused the operation; its message is quoted.",
     nothingChanged: true,
-    details: "apiMessage",
-    fix: { kind: "call", tool: "help", args: { tool: "${tool}", op: "${op}" } },
+    details: "apiMessage; the broker adds cause (short_segment, bad_loop, on_sheet, template) from the message",
+    fix: [...REVIT_FAILURE_FIXES, { kind: "call", tool: "help", args: { tool: "${tool}", op: "${op}" } }],
   },
 
   // ---------------------------------------------------------------- arguments and names
@@ -390,8 +402,9 @@ export const ERROR_SPECS: ErrorSpec[] = [
     code: "UNKNOWN_OP",
     meaning: "The op is not one of this tool's ops.",
     nothingChanged: true,
-    details: "ops[], closest",
+    details: "ops[], closest, alternative? {tool, args} (the op belongs to another tool)",
     fix: [
+      { kind: "call", when: has("details.alternative.tool"), tool: "${details.alternative.tool}", args: "${details.alternative.args}" },
       { kind: "same_call_with", when: has("details.closest"), set: { "${details.param}": "${details.closest}" } },
       { kind: "call", tool: "help", args: { tool: "${tool}" } },
     ],
@@ -400,8 +413,9 @@ export const ERROR_SPECS: ErrorSpec[] = [
     code: "NOT_FOUND",
     meaning: "A name or id did not resolve.",
     nothingChanged: true,
-    details: "param, kind, value, candidates[]",
+    details: "param, kind, value, candidates[], closest[] (parameters), alternative? {tool, args} (e.g. a corrected values key)",
     fix: [
+      { kind: "call", when: has("details.alternative.tool"), tool: "${details.alternative.tool}", args: "${details.alternative.args}" },
       { kind: "same_call_with", when: has("details.candidates.0"), set: { "${details.param}": "${details.candidates.0}" } },
       { kind: "ask", when: has("details.kind"), text: "check the ${details.kind} name; list or find_elements show what exists" },
       { kind: "ask", text: "check the name or id; list or find_elements show what exists" },
@@ -469,6 +483,7 @@ export const ERROR_SPECS: ErrorSpec[] = [
       // set_parameters on a view: write the same values on the template element instead (set_parameters has no view param).
       { kind: "call", when: has("details.template_id"), tool: "set_parameters", args: { ids: ["${details.template_id}"], values: "${args.values}" }, note: "changes the template, which affects every view using it" },
       { kind: "same_call_with", when: has("details.template"), set: { view: "${details.template}" }, note: "changes the template, which affects every view using it" },
+      { kind: "call", when: has("details.view"), tool: "edit_views", args: { op: "set", view: "${details.view}", template: "none" }, note: "detaches the template from this view only, then repeat the call" },
       { kind: "ask", text: "remove the view template (edit_views set template:'none') or change the template itself" },
     ],
   },
@@ -560,8 +575,9 @@ export const ERROR_SPECS: ErrorSpec[] = [
     code: "CONFIRM_MISMATCH",
     meaning: "The token belongs to a different call, or the re-sent args differ from the plan.",
     nothingChanged: true,
-    details: "retry (the call to send)",
+    details: "retry (the call to send), alternative? {tool, args} (the token belongs to another tool)",
     fix: [
+      { kind: "call", when: has("details.alternative.tool"), tool: "${details.alternative.tool}", args: "${details.alternative.args}" },
       { kind: "call", when: has("details.retry"), tool: "${tool}", args: "${details.retry}" },
       { kind: "same_call_without", drop: ["confirm"], note: "gets a new plan" },
     ],
@@ -720,6 +736,7 @@ export const WARNING_CODES: Record<string, string> = {
   BRIDGE_RESPONSE_RECOVERED: "The response was lost on the pipe and recovered from the add-in ledger.",
   SETTINGS_INVALID: "settings.json is invalid; the last good values are used.",
   LATE_RESULT: "A call that was given up earlier completed.",
+  UNITS_SUSPECT: "Lengths without units look like meters but are read as mm; pass units:'m' or multiply by 1000.",
 };
 
 /** Notice codes (`notice:` lines). */
@@ -734,6 +751,7 @@ export const NOTICE_CODES: Record<string, string> = {
   RECOVERED_WRITE: "A previous session's write outcome was recovered.",
   CODE_EXECUTION_ENABLED: "C# code execution is enabled in settings.",
   SELECTION_STALE: "The selection is from when the doc was last active.",
+  REPEATED_ERROR: "The same call failed the same way again; follow the fix: line or read help instead of repeating it.",
 };
 
 /** Synonyms used by earlier designs (SPEC §19 C22) and older add-ins → the unified code. */

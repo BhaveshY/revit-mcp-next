@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "control",
   annotations: RO_IDEM,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     id: S("Job id j# or write id w#."),
     wait: sec(I("Seconds to wait for completion, 0-45. Default 20.")),

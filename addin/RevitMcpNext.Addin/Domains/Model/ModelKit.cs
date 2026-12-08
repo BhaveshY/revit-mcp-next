@@ -52,7 +52,187 @@ namespace RevitMcpNext.Addin
         /// <summary>Points of a level-based sketch (wall, floor, room...): z is ignored and set to <paramref name="z"/>.</summary>
         public static List<XYZ> FlatPoints(ChangeContext c, string key, double z, bool required = true)
         {
+            if (key == "points" && !c.Args.Has("points") && (c.Args.Has("rect") || c.Args.Has("grids"))) return ShapePoints(c, z, out _);
             return c.Args.Points(key, 0, required).Select(p => new XYZ(p.X, p.Y, z)).ToList();
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Outline shorthands: rect [x,y,width,depth] and grids ["A/1","C/3"] stand in for points
+        // ---------------------------------------------------------------------------------------------------------
+
+        /// <summary>True when the call gives an outline: points, rect or grids.</summary>
+        public static bool HasOutline(ChangeContext c) => c.Args.Has("points") || c.Args.Has("rect") || c.Args.Has("grids");
+
+        /// <summary>closed as given; without it, true for rect and for two diagonal grid corners (a rectangle).</summary>
+        public static bool Closed(ChangeContext c)
+        {
+            if (c.Args.Has("closed") || c.Args.Has("points")) return c.Bool("closed");
+            if (!c.Args.Has("rect") && !c.Args.Has("grids")) return false;
+            ShapePoints(c, 0, out bool closed);
+            return closed;
+        }
+
+        /// <summary>
+        /// The points of rect (4 corners, counterclockwise from the lowest x,y) or grids (grid intersections 'A/1'; two
+        /// diagonal corners make the 4-corner rectangle unless closed:false, two on one grid line a segment, more a path).
+        /// </summary>
+        public static List<XYZ> ShapePoints(ChangeContext c, double z, out bool closed)
+        {
+            if (c.Args.Has("rect"))
+            {
+                List<double> r = LengthsFt(c, "rect");
+                if (r.Count != 4) throw OpException.InvalidArgs(c.Args.Field("rect"), "is [x,y,width,depth] in mm (4 numbers), got " + r.Count.ToString(CultureInfo.InvariantCulture));
+                if (Math.Abs(r[2]) < Geometry.MinSegmentFeet || Math.Abs(r[3]) < Geometry.MinSegmentFeet) throw OpException.InvalidArgs(c.Args.Field("rect"), "width and depth must not be 0");
+                double x0 = Math.Min(r[0], r[0] + r[2]), x1 = Math.Max(r[0], r[0] + r[2]), y0 = Math.Min(r[1], r[1] + r[3]), y1 = Math.Max(r[1], r[1] + r[3]);
+                closed = true;
+                return new List<XYZ> { new XYZ(x0, y0, z), new XYZ(x1, y0, z), new XYZ(x1, y1, z), new XYZ(x0, y1, z) };
+            }
+            List<string> corners = c.Args.Strs("grids");
+            string field = c.Args.Field("grids");
+            if (corners.Count < 2) throw OpException.InvalidArgs(field, "needs at least 2 grid intersections like ['A/1','C/3']");
+            Dictionary<string, Grid> grids = GridsByName(c.Doc);
+            var pairs = new List<Grid[]>();
+            for (int i = 0; i < corners.Count; i++) pairs.Add(GridPair(c, grids, corners[i], field + "[" + i.ToString(CultureInfo.InvariantCulture) + "]"));
+            bool? given = c.Args.BoolOpt("closed");
+            if (corners.Count == 2 && !SharesGrid(pairs[0], pairs[1]) && given != false)
+            {
+                // Diagonal corners A/1 + C/3: the rectangle A/1, C/1, C/3, A/3 (the parallel grids are paired up).
+                Grid a1 = pairs[0][0], b1 = pairs[0][1], a2 = pairs[1][0], b2 = pairs[1][1];
+                if (Parallel(a1, b2) || Parallel(b1, a2))
+                {
+                    Grid swap = a2;
+                    a2 = b2;
+                    b2 = swap;
+                }
+                var rect = new List<XYZ>
+                {
+                    Cross(c, a1, b1, corners[0], field), Cross(c, a2, b1, corners[1] + " / " + corners[0], field),
+                    Cross(c, a2, b2, corners[1], field), Cross(c, a1, b2, corners[0] + " / " + corners[1], field)
+                };
+                closed = true;
+                return CounterClockwiseFromLowest(rect.Select(p => new XYZ(p.X, p.Y, z)).ToList());
+            }
+            closed = given ?? false;
+            var points = new List<XYZ>();
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                XYZ p = Cross(c, pairs[i][0], pairs[i][1], corners[i], field + "[" + i.ToString(CultureInfo.InvariantCulture) + "]");
+                points.Add(new XYZ(p.X, p.Y, z));
+            }
+            return points;
+        }
+
+        private static Dictionary<string, Grid> GridsByName(Document doc)
+        {
+            var map = new Dictionary<string, Grid>(StringComparer.OrdinalIgnoreCase);
+            foreach (Grid grid in new FilteredElementCollector(doc).OfClass(typeof(Grid)).Cast<Grid>())
+            {
+                if (!map.ContainsKey(grid.Name.Trim())) map[grid.Name.Trim()] = grid;
+            }
+            return map;
+        }
+
+        private static Grid[] GridPair(ChangeContext c, Dictionary<string, Grid> grids, string text, string field)
+        {
+            string[] parts = (text ?? string.Empty).Split(new[] { '/', '|', '\\' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
+            if (parts.Length != 2) throw OpException.InvalidArgs(field, "'" + text + "' is not a grid intersection like 'A/1'");
+            var pair = new Grid[2];
+            for (int i = 0; i < 2; i++)
+            {
+                if (!grids.TryGetValue(parts[i], out pair[i]))
+                {
+                    throw OpException.NotFound(field, "grid", parts[i], Resolve.Closest(parts[i], grids.Keys));
+                }
+            }
+            if (pair[0].Id == pair[1].Id) throw OpException.InvalidArgs(field, "'" + text + "' names the same grid twice");
+            return pair;
+        }
+
+        private static bool SharesGrid(Grid[] a, Grid[] b) => a.Any(g => b.Any(h => h.Id == g.Id));
+
+        private static bool Parallel(Grid a, Grid b)
+        {
+            if (!(a.Curve is Line la) || !(b.Curve is Line lb)) return false;
+            XYZ da = new XYZ(la.Direction.X, la.Direction.Y, 0).Normalize(), db = new XYZ(lb.Direction.X, lb.Direction.Y, 0).Normalize();
+            return Math.Abs(da.X * db.Y - da.Y * db.X) < 1e-6;
+        }
+
+        /// <summary>The XY intersection of two grids (lines unbounded; arcs as drawn).</summary>
+        private static XYZ Cross(ChangeContext c, Grid a, Grid b, string label, string field)
+        {
+            Curve ca = a.Curve, cb = b.Curve;
+            if (ca is Line la && cb is Line lb)
+            {
+                XYZ p = la.GetEndPoint(0), d = la.Direction, q = lb.GetEndPoint(0), e = lb.Direction;
+                double den = d.X * e.Y - d.Y * e.X;
+                if (Math.Abs(den) < 1e-9) throw OpException.InvalidArgs(field, "grids " + a.Name + " and " + b.Name + " are parallel ('" + label + "' has no intersection)");
+                double t = ((q.X - p.X) * e.Y - (q.Y - p.Y) * e.X) / den;
+                return new XYZ(p.X + d.X * t, p.Y + d.Y * t, 0);
+            }
+            // Arc grids: intersect the full circle(s) with the other line/circle in XY and keep the candidate closest
+            // to both grids as drawn.
+            List<XYZ> candidates = CircleCandidates(ca, cb);
+            XYZ best = candidates.OrderBy(p => PlanDistance(ca, p) + PlanDistance(cb, p)).FirstOrDefault();
+            if (best != null && PlanDistance(ca, best) + PlanDistance(cb, best) < Units.MmToFt(1000)) return best;
+            throw OpException.InvalidArgs(field, "grids " + a.Name + " and " + b.Name + " do not intersect ('" + label + "')");
+        }
+
+        private static List<XYZ> CircleCandidates(Curve a, Curve b)
+        {
+            var result = new List<XYZ>();
+            if (a is Arc arcA && b is Line lineB) return LineCircle(lineB, arcA);
+            if (a is Line lineA && b is Arc arcB) return LineCircle(lineA, arcB);
+            if (a is Arc ca && b is Arc cb)
+            {
+                double dx = cb.Center.X - ca.Center.X, dy = cb.Center.Y - ca.Center.Y, d = Math.Sqrt(dx * dx + dy * dy);
+                if (d < 1e-9 || d > ca.Radius + cb.Radius || d < Math.Abs(ca.Radius - cb.Radius)) return result;
+                double l = (ca.Radius * ca.Radius - cb.Radius * cb.Radius + d * d) / (2 * d), h = Math.Sqrt(Math.Max(0, ca.Radius * ca.Radius - l * l));
+                double mx = ca.Center.X + l * dx / d, my = ca.Center.Y + l * dy / d;
+                result.Add(new XYZ(mx + h * dy / d, my - h * dx / d, 0));
+                result.Add(new XYZ(mx - h * dy / d, my + h * dx / d, 0));
+            }
+            return result;
+        }
+
+        private static List<XYZ> LineCircle(Line line, Arc arc)
+        {
+            var result = new List<XYZ>();
+            XYZ p = line.GetEndPoint(0), d = new XYZ(line.Direction.X, line.Direction.Y, 0).Normalize();
+            double fx = p.X - arc.Center.X, fy = p.Y - arc.Center.Y;
+            double bq = fx * d.X + fy * d.Y, cq = fx * fx + fy * fy - arc.Radius * arc.Radius, disc = bq * bq - cq;
+            if (disc < 0) return result;
+            foreach (double t in new[] { -bq + Math.Sqrt(disc), -bq - Math.Sqrt(disc) }) result.Add(new XYZ(p.X + d.X * t, p.Y + d.Y * t, 0));
+            return result;
+        }
+
+        /// <summary>Plan distance from a point to a grid curve as drawn (lines count as unbounded).</summary>
+        private static double PlanDistance(Curve curve, XYZ point)
+        {
+            if (curve is Line line)
+            {
+                XYZ p = line.GetEndPoint(0), d = new XYZ(line.Direction.X, line.Direction.Y, 0).Normalize();
+                return Math.Abs((point.X - p.X) * d.Y - (point.Y - p.Y) * d.X);
+            }
+            IntersectionResult hit = curve.Project(new XYZ(point.X, point.Y, curve.GetEndPoint(0).Z));
+            return hit == null ? double.MaxValue : Geometry.DistanceXY(hit.XYZPoint, point);
+        }
+
+        /// <summary>A closed polygon counterclockwise, starting at the corner with the lowest x+y.</summary>
+        private static List<XYZ> CounterClockwiseFromLowest(List<XYZ> points)
+        {
+            double area = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                XYZ p = points[i], q = points[(i + 1) % points.Count];
+                area += p.X * q.Y - q.X * p.Y;
+            }
+            if (area < 0) points.Reverse();
+            int start = 0;
+            for (int i = 1; i < points.Count; i++)
+            {
+                if (points[i].X + points[i].Y < points[start].X + points[start].Y - 1e-9) start = i;
+            }
+            return points.Skip(start).Concat(points.Take(start)).ToList();
         }
 
         public static XYZ Flat(XYZ p, double z) => p == null ? null : new XYZ(p.X, p.Y, z);

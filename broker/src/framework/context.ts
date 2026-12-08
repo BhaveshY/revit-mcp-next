@@ -12,7 +12,7 @@ import { pollJob } from "../jobs/JobRunner.js";
 import { clampBudget, Deadline } from "../runtime/deadline.js";
 import { ulid } from "../runtime/ids.js";
 import type { StoredPlan } from "./confirm.js";
-import { renderFix } from "./errors.js";
+import { looksLikeMeters, renderFix } from "./errors.js";
 import { normalizeArgs } from "./normalize.js";
 import type { PageEntry, Session } from "./session.js";
 import type { AddinResult, BrokerServices, CallOptions, InstanceRef, ResolvedDoc, ToolContext, ToolModule, ToolOutcome } from "./types.js";
@@ -57,13 +57,44 @@ export interface PipelineDeps {
 
 /** Run one tool call end to end and return its outcome (never throws). */
 export async function runTool(deps: PipelineDeps, session: Session, tool: string, rawArgs: unknown, options: RunOptions = {}): Promise<{ outcome: ToolOutcome; ctx: ToolContextImpl | null; detailFull: boolean }> {
+  const run = await runToolOnce(deps, session, tool, rawArgs, options);
+  if (!options.nested) loopGuard(session, tool, rawArgs, run.ctx?.op ?? null, run.outcome);
+  return run;
+}
+
+/** Codes a model can fix by changing the call; repeating them unchanged is a loop. */
+const LOOP_CODES = new Set(["INVALID_ARGS", "UNKNOWN_OP", "NOT_FOUND", "AMBIGUOUS_NAME", "NAME_TAKEN", "REVIT_REFUSED", "REVIT_TRANSACTION_ROLLED_BACK", "UNSUPPORTED_OP", "TEMPLATE_CONTROLLED", "CONFIRM_MISMATCH", "CONFIRM_EXPIRED", "HANDLE_EXPIRED", "PAGE_EXPIRED"]);
+
+/** Anti-loop: the 2nd+ identical failure in a row gets a REPEATED_ERROR notice pointing at help. */
+function loopGuard(session: Session, tool: string, rawArgs: unknown, op: string | null, outcome: ToolOutcome): void {
+  if (outcome.status !== "error" || !outcome.code || !LOOP_CODES.has(outcome.code)) {
+    session.noteFailure(null);
+    return;
+  }
+  const spec = byName.get(tool);
+  const raw = (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>;
+  const opName = op ?? (spec?.discriminator && typeof raw[spec.discriminator] === "string" ? (raw[spec.discriminator] as string) : null);
+  const details = (outcome.details ?? {}) as Record<string, unknown>;
+  const param = typeof details.param === "string" ? details.param : "";
+  const count = session.noteFailure(`${tool}|${opName ?? ""}|${outcome.code}|${param}`);
+  if (count < 2) return;
+  const validOp = opName && spec?.discriminator && opName in spec.ops ? opName : null;
+  const help = validOp ? `help {"tool":"${tool}","op":"${validOp}"}` : `help {"tool":"${tool}"}`;
+  outcome.notices = [
+    ...(outcome.notices ?? []),
+    `REPEATED_ERROR ${outcome.code} ${count}x in a row from ${tool}${opName ? ` ${opName}` : ""}: do not resend it; send exactly the fix: call, or read ${help} (help {"topic":"<what you want>"} searches all tools)`,
+  ];
+}
+
+async function runToolOnce(deps: PipelineDeps, session: Session, tool: string, rawArgs: unknown, options: RunOptions = {}): Promise<{ outcome: ToolOutcome; ctx: ToolContextImpl | null; detailFull: boolean }> {
   const started = Date.now();
   const { services } = deps;
   const spec = byName.get(tool);
   const raw = (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>;
   const detailFull = String(raw.detail ?? "").toLowerCase() === "full";
+  const listedNames = new Set(services.tools.listed().map((t) => t.name));
   if (!spec) {
-    return { outcome: errorOutcome("UNKNOWN_OP", `unknown tool ${tool}`, { tools: [...byName.keys()] }, tool, null, {}), ctx: null, detailFull };
+    return { outcome: errorOutcome("UNKNOWN_OP", `unknown tool ${tool}`, { tools: [...byName.keys()] }, tool, null, {}, [], listedNames), ctx: null, detailFull };
   }
   let ctx: ToolContextImpl | null = null;
   try {
@@ -72,7 +103,7 @@ export async function runTool(deps: PipelineDeps, session: Session, tool: string
 
     // 1-7: normalize
     const norm = normalizeArgs(spec, rawArgs);
-    if (norm.error) return finishPlain(deps, session, spec, null, raw, errorOutcome(norm.error.code, norm.error.message, norm.error.details, tool, null, raw, norm.warnings), started, detailFull);
+    if (norm.error) return finishPlain(deps, session, spec, null, raw, errorOutcome(norm.error.code, norm.error.message, norm.error.details, tool, null, raw, norm.warnings, listedNames), started, detailFull);
     let args = norm.args;
     const warnings = [...norm.warnings];
 
@@ -83,9 +114,9 @@ export async function runTool(deps: PipelineDeps, session: Session, tool: string
       const entry = session.pages.get(id);
       if (!entry) {
         const repeat = undefined;
-        return finishPlain(deps, session, spec, null, raw, errorOutcome("PAGE_EXPIRED", `page token ${id} is ${session.pages.wasIssued(id) ? "expired" : "unknown"}`, { repeat }, tool, null, args, warnings), started, detailFull);
+        return finishPlain(deps, session, spec, null, raw, errorOutcome("PAGE_EXPIRED", `page token ${id} is ${session.pages.wasIssued(id) ? "expired" : "unknown"}`, { repeat }, tool, null, args, warnings, listedNames), started, detailFull);
       }
-      if (entry.tool !== tool) return finishPlain(deps, session, spec, null, raw, errorOutcome("INVALID_ARGS", `page token ${id} belongs to ${entry.tool}`, { param: "page", reason: "wrong tool", example: { page: id } }, tool, null, args, warnings), started, detailFull);
+      if (entry.tool !== tool) return finishPlain(deps, session, spec, null, raw, errorOutcome("INVALID_ARGS", `page token ${id} belongs to ${entry.tool}`, { param: "page", reason: "wrong tool", example: { page: id } }, tool, null, args, warnings, listedNames), started, detailFull);
       const extra = Object.keys(args).filter((k) => k !== "page" && k !== "limit" && k !== "detail");
       if (extra.length) warnings.push(`PARAM_IGNORED ${extra.join(", ")} (a page token replays the original call)`);
       args = { ...entry.args, ...(args.limit !== undefined ? { limit: args.limit } : {}) };
@@ -100,25 +131,34 @@ export async function runTool(deps: PipelineDeps, session: Session, tool: string
       const discValue = spec.discriminator ? (args[spec.discriminator] as string | undefined) ?? null : null;
       const check = session.confirms.check(token, tool, sent, discValue);
       if (!check.ok) {
-        const retry = check.plan ? { ...(spec.discriminator && check.plan.op ? { [spec.discriminator]: check.plan.op } : {}), confirm: check.plan.token } : undefined;
-        return finishPlain(deps, session, spec, null, raw, errorOutcome(check.code, check.message, { retry }, tool, discValue, args, warnings), started, detailFull);
+        const retry = check.plan && check.plan.tool === tool ? { ...(spec.discriminator && check.plan.op ? { [spec.discriminator]: check.plan.op } : {}), confirm: check.plan.token } : undefined;
+        // A token sent to the wrong tool: point at the tool it belongs to.
+        const planSpec = check.plan && check.plan.tool !== tool ? byName.get(check.plan.tool) : undefined;
+        const alternative = planSpec && check.plan ? { tool: planSpec.name, args: { ...(planSpec.discriminator && check.plan.op ? { [planSpec.discriminator]: check.plan.op } : {}), confirm: check.plan.token } } : undefined;
+        return finishPlain(deps, session, spec, null, raw, errorOutcome(check.code, check.message, { retry, alternative }, tool, discValue, args, warnings, listedNames), started, detailFull);
       }
       confirmPlan = check.plan;
       args = { ...check.plan.args };
+      // confirm without op: the plan knows its op.
+      if (spec.discriminator && check.plan.op && (args[spec.discriminator] === undefined || args[spec.discriminator] === null || args[spec.discriminator] === "")) args[spec.discriminator] = check.plan.op;
     }
 
     // 8-9: op + per-op validation.
-    const opRes = resolveOp(spec, args);
-    if (opRes.error) return finishPlain(deps, session, spec, null, raw, errorOutcome(opRes.error.code, opRes.error.message, opRes.error.details, tool, null, args, warnings), started, detailFull);
+    const opRes = resolveOp(spec, args, "", raw);
+    if (opRes.error) return finishPlain(deps, session, spec, null, raw, errorOutcome(opRes.error.code, opRes.error.message, opRes.error.details, tool, null, args, warnings, listedNames), started, detailFull);
     const op = opRes.op;
     const opSpec = spec.ops[op ?? ""]!;
     const key = keyOf(tool, op);
     const v = validateOp(spec, op, args, { skipRequired: !!pageEntry || !!confirmPlan });
     warnings.push(...v.warnings);
-    if (v.error) return finishPlain(deps, session, spec, op, raw, errorOutcome(v.error.code, v.error.message, v.error.details, tool, op, v.args, warnings), started, detailFull);
+    if (v.error) return finishPlain(deps, session, spec, op, raw, errorOutcome(v.error.code, v.error.message, v.error.details, tool, op, v.args, warnings, listedNames), started, detailFull);
     args = v.args;
+    if (!pageEntry && !confirmPlan) {
+      const suspect = unitsSuspect(tool, op, args);
+      if (suspect) warnings.push(suspect);
+    }
     if (!services.tools.isCallable(tool)) {
-      return finishPlain(deps, session, spec, op, raw, errorOutcome(tool === "run_csharp" ? "CODE_EXECUTION_DISABLED" : "UNSUPPORTED_OP", tool === "run_csharp" ? "run_csharp is not enabled on this computer" : `${tool} is not available in this profile`, {}, tool, op, args, warnings), started, detailFull);
+      return finishPlain(deps, session, spec, op, raw, errorOutcome(tool === "run_csharp" ? "CODE_EXECUTION_DISABLED" : "UNSUPPORTED_OP", tool === "run_csharp" ? "run_csharp is not enabled on this computer" : `${tool} is not available in this profile`, {}, tool, op, args, warnings, listedNames), started, detailFull);
     }
 
     ctx = new ToolContextImpl({
@@ -154,15 +194,35 @@ export async function runTool(deps: PipelineDeps, session: Session, tool: string
     }
     const requestId = ulid();
     services.log.error("handler_exception", { tool, requestId, error });
-    const outcome = errorOutcome("INTERNAL_ERROR", `unexpected broker error: ${(error as Error)?.message ?? String(error)}`, { requestId }, tool, ctx?.op ?? null, ctx?.effectiveArgs ?? raw);
+    const outcome = errorOutcome("INTERNAL_ERROR", `unexpected broker error: ${(error as Error)?.message ?? String(error)}`, { requestId }, tool, ctx?.op ?? null, ctx?.effectiveArgs ?? raw, [], listedNames);
     if (ctx) return finishCtx(deps, ctx, outcome, started, detailFull, options.nested === true);
     return finishPlain(deps, session, spec, null, raw, outcome, started, detailFull);
   }
 }
 
-function errorOutcome(code: string, message: string, details: Record<string, unknown> | null | undefined, tool: string, op: string | null, args: Record<string, unknown>, warnings: string[] = []): ToolOutcome {
+/** Write ops whose unit-less lengths are checked for meter-sized numbers. */
+const UNIT_CHECKED: Record<string, ReadonlySet<string>> = {
+  create_elements: new Set(["wall", "floor", "roof", "ceiling", "level", "grid", "room_separator", "area_boundary", "model_line", "shaft", "opening", "railing", "stairs"]),
+  structure: new Set(["beam", "brace", "column", "foundation"]),
+  mep: new Set(["pipe", "duct", "conduit", "cable_tray"]),
+};
+
+/** warn UNITS_SUSPECT when a write without units has lengths that look like meters (never changes the values). */
+export function unitsSuspect(tool: string, op: string | null, args: Record<string, unknown>): string | null {
+  if (!op || !UNIT_CHECKED[tool]?.has(op) || args.units !== undefined) return null;
+  const parts: string[] = [];
+  if (looksLikeMeters(args)) parts.push("the points span less than 50 mm");
+  const height = args.height;
+  if (typeof height === "number" && height > 0 && height < 50 && (op === "wall" || op === "opening" || op === "shaft")) parts.push(`height=${height} mm`);
+  const elevation = args.elevation;
+  if (op === "level" && typeof elevation === "number" && elevation !== 0 && Math.abs(elevation) < 30) parts.push(`elevation=${elevation} mm`);
+  if (parts.length === 0) return null;
+  return `UNITS_SUSPECT ${parts.join(" and ")}: plain numbers are mm; for meters pass units:"m" or multiply by 1000`;
+}
+
+function errorOutcome(code: string, message: string, details: Record<string, unknown> | null | undefined, tool: string, op: string | null, args: Record<string, unknown>, warnings: string[] = [], listedNames?: ReadonlySet<string>): ToolOutcome {
   const canonical = canonicalErrorCode(code);
-  const rendered = renderFix({ code: canonical, tool, op, key: keyOf(tool, op), args, details: details ?? null, doc: null });
+  const rendered = renderFix({ code: canonical, tool, op, key: keyOf(tool, op), args, details: details ?? null, doc: null, listedNames });
   return { status: "error", code: canonical, summary: message, details: cleanDetails(details), fix: rendered.fix, options: rendered.options, warnings };
 }
 
@@ -171,7 +231,7 @@ function cleanDetails(details: Record<string, unknown> | null | undefined): Reco
   if (!details) return undefined;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(details)) {
-    if (v === undefined || k === "example" || k === "retry" || k === "repeat") continue;
+    if (v === undefined || k === "example" || k === "retry" || k === "repeat" || k === "alternative") continue;
     if (k === "options" && Array.isArray(v)) continue;
     out[k] = v;
   }
@@ -296,9 +356,13 @@ export class ToolContextImpl implements ToolContext {
     if (!this.warnings.includes(line)) this.warnings.push(line);
   }
 
+  private listedNames(): ReadonlySet<string> {
+    return new Set(this.services.tools.listed().map((t) => t.name));
+  }
+
   fail(code: string, message: string, details?: Record<string, unknown>): ToolOutcome {
     const canonical = canonicalErrorCode(code);
-    const rendered = renderFix({ code: canonical, tool: this.tool, op: this.op, key: this.key, args: this.effectiveArgs, details: details ?? null, doc: this.resolvedCache });
+    const rendered = renderFix({ code: canonical, tool: this.tool, op: this.op, key: this.key, args: this.effectiveArgs, details: details ?? null, doc: this.resolvedCache, listedNames: this.listedNames() });
     return {
       status: "error",
       code: canonical,
@@ -476,8 +540,18 @@ export class ToolContextImpl implements ToolContext {
       this.resetResolve();
       const again = await this.resolveDoc();
       if (again && again.rid !== null && again.key) {
+        // The add-in recorded the old id as failed, so the resend needs a new one; move w# and the journal to it,
+        // or job_status / cancel_job / restart recovery would ask about the failed attempt.
+        const staleId = request.requestId;
         request.requestId = ulid();
         request.doc = { rid: again.rid, key: again.key };
+        this.lastRequestId = request.requestId;
+        if (writeTag) {
+          const w = this.session.writes.get(writeTag);
+          if (w) w.requestId = request.requestId;
+          await this.services.journal.remove(staleId);
+          await this.services.journal.add({ requestId: request.requestId, shortId: writeTag, key: callKey, tool: info.tool.name, instanceId: inst.instanceId, docKey: again.key, sentAt: new Date().toISOString() });
+        }
         sent = await channel.send(request, { deadline, session: channelSession, job: meta.job, progress: (m, d, t) => this.progress(m, d, t) });
       }
     }
@@ -606,7 +680,7 @@ export class ToolContextImpl implements ToolContext {
     if (o.status === "error") {
       o.code = canonicalErrorCode(o.code ?? "INTERNAL_ERROR");
       if (!o.fix) {
-        const rendered = renderFix({ code: o.code, tool: this.tool, op: this.op, key: this.key, args: this.effectiveArgs, details: (o.details ?? null) as Record<string, unknown> | null, doc: this.resolvedCache });
+        const rendered = renderFix({ code: o.code, tool: this.tool, op: this.op, key: this.key, args: this.effectiveArgs, details: (o.details ?? null) as Record<string, unknown> | null, doc: this.resolvedCache, listedNames: this.listedNames() });
         o.fix = rendered.fix;
         o.options ??= rendered.options;
       }

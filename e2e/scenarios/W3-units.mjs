@@ -13,7 +13,7 @@ import { makeCaller } from "../lib/call.mjs";
 import { brokerValidation } from "../lib/hints.mjs";
 
 /** Numeric params that are counts, indexes, factors or directions, not measurements. */
-const UNITLESS = new Set(["limit", "count", "risers", "scale", "accuracy", "passes", "axis", "expect_count", "steps", "line_weight"]);
+const UNITLESS = new Set(["limit", "count", "risers", "scale", "accuracy", "passes", "axis", "expect_count", "steps", "line_weight", "start_number", "pad"]);
 
 function numericLeaves(tool) {
   const out = [];

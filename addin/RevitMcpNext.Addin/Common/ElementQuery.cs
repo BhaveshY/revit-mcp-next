@@ -12,7 +12,7 @@ namespace RevitMcpNext.Addin
     internal sealed class WhereRule
     {
         public string Param { get; set; }
-        /// <summary>= != &gt; &gt;= &lt; &lt;= contains startswith empty notempty.</summary>
+        /// <summary>= != &gt; &gt;= &lt; &lt;= contains notcontains startswith endswith in empty notempty.</summary>
         public string Op { get; set; }
         public string Value { get; set; }
         public string Text { get; set; }
@@ -27,9 +27,17 @@ namespace RevitMcpNext.Addin
     /// </summary>
     internal sealed class ElementQuery
     {
+        // '==' before '=' so "Mark == D1" never leaks '= ' into the value; word ops need a space before them.
         private static readonly Regex WherePattern = new Regex(
-            @"^\s*(?<param>.+?)\s*(?<op>!=|>=|<=|=|>|<|\s(?:contains|startswith|notempty|empty)\b)\s*(?<value>.*?)\s*$",
+            @"^\s*(?<param>.+?)\s*(?<op>==|!=|<>|>=|<=|=|>|<|\s(?:not\s+contains|notcontains|contains|starts\s*with|ends\s*with|is\s+not\s+empty|is\s+empty|not\s*empty|empty|in)\b)\s*(?<value>.*?)\s*$",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+        /// <summary>Only the symbol ops (a param name with ' in ' in it, e.g. "Built In Place = Yes").</summary>
+        private static readonly Regex SymbolPattern = new Regex(
+            @"^\s*(?<param>.+?)\s*(?<op>==|!=|<>|>=|<=|=|>|<)\s*(?<value>.*?)\s*$",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+        private const string WhereOps = "= != > >= < <= contains notcontains startswith endswith in (a|b|c) empty notempty";
 
         private readonly List<ElementFilter> _native = new List<ElementFilter>();
         private readonly List<Func<Element, bool>> _post = new List<Func<Element, bool>>();
@@ -236,7 +244,9 @@ namespace RevitMcpNext.Addin
             }
 
             collector = ElementTypes ? collector.WhereElementIsElementType() : collector.WhereElementIsNotElementType();
-            foreach (ElementFilter filter in _native) collector = collector.WherePasses(filter);
+            // Quick filters first (they need no element expansion); AND semantics, so the result is the same.
+            foreach (ElementFilter filter in _native.Where(f => f is ElementQuickFilter)) collector = collector.WherePasses(filter);
+            foreach (ElementFilter filter in _native.Where(f => !(f is ElementQuickFilter))) collector = collector.WherePasses(filter);
             return collector;
         }
 
@@ -292,9 +302,13 @@ namespace RevitMcpNext.Addin
             return true;
         }
 
+        private HashSet<ElementId> _visibleInView;
+
+        /// <summary>One view-scoped collector per query (not one per element): same membership test, one pass.</summary>
         private bool IsVisibleInView(Element element)
         {
-            return new FilteredElementCollector(Doc, _view.Id).WherePasses(new ElementIdSetFilter(new List<ElementId> { element.Id })).GetElementCount() > 0;
+            if (_visibleInView == null) _visibleInView = new HashSet<ElementId>(new FilteredElementCollector(Doc, _view.Id).WhereElementIsNotElementType().ToElementIds());
+            return _visibleInView.Contains(element.Id);
         }
 
         private void AddTypeFilter(string type, string field)
@@ -338,15 +352,58 @@ namespace RevitMcpNext.Addin
             Match match = WherePattern.Match(text ?? string.Empty);
             if (!match.Success)
             {
-                throw OpException.InvalidArgs(field, "'" + text + "' is not 'Param op value' (op: = != > >= < <= contains startswith empty notempty)");
+                throw OpException.InvalidArgs(field, "'" + text + "' is not 'Param op value' (op: " + WhereOps + ")");
             }
-            string op = match.Groups["op"].Value.Trim().ToLowerInvariant();
+            string op = CanonicalOp(match.Groups["op"].Value);
+            if (op == "in")
+            {
+                Match symbol = SymbolPattern.Match(text ?? string.Empty);
+                if (symbol.Success && symbol.Groups["param"].Value.Length > match.Groups["param"].Value.Length)
+                {
+                    match = symbol;
+                    op = CanonicalOp(match.Groups["op"].Value);
+                }
+            }
             string value = match.Groups["value"].Value.Trim().Trim('"', '\'');
             if ((op == "empty" || op == "notempty") && value.Length > 0)
             {
                 throw OpException.InvalidArgs(field, "'" + text + "': " + op + " takes no value");
             }
+            if (op == "in" && value.Length == 0)
+            {
+                throw OpException.InvalidArgs(field, "'" + text + "': in needs a list, e.g. 'Mark in D1|D2|D3'");
+            }
             return new WhereRule { Param = match.Groups["param"].Value.Trim(), Op = op, Value = value, Text = text };
+        }
+
+        private static string CanonicalOp(string raw)
+        {
+            string op = Regex.Replace(raw.Trim().ToLowerInvariant(), @"\s+", " ");
+            switch (op)
+            {
+                case "==": return "=";
+                case "<>": return "!=";
+                case "not contains": return "notcontains";
+                case "starts with": return "startswith";
+                case "ends with": return "endswith";
+                case "is empty": return "empty";
+                case "is not empty":
+                case "not empty": return "notempty";
+                default: return op.Replace(" ", string.Empty);
+            }
+        }
+
+        /// <summary>Ops that compare text even on numeric parameters (their display string).</summary>
+        private static bool IsTextOp(string op) => op == "contains" || op == "notcontains" || op == "startswith" || op == "endswith";
+
+        private static IEnumerable<string> InValues(string value)
+        {
+            string trimmed = (value ?? string.Empty).Trim();
+            if ((trimmed.StartsWith("(") && trimmed.EndsWith(")")) || (trimmed.StartsWith("[") && trimmed.EndsWith("]")))
+            {
+                trimmed = trimmed.Substring(1, trimmed.Length - 2);
+            }
+            return trimmed.Split(new[] { '|', ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(v => v.Trim().Trim('"', '\'')).Where(v => v.Length > 0);
         }
 
         private void AddWhere(WhereRule rule)
@@ -369,10 +426,14 @@ namespace RevitMcpNext.Addin
         {
             List<BuiltInParameter> candidates = BuiltInsFor(rule.Param);
             if (candidates.Count == 0) return null;
+            // New ops (endswith, notcontains, in) are evaluated managed.
+            if (rule.Op == "endswith" || rule.Op == "notcontains" || rule.Op == "in") return null;
             var filters = new List<ElementFilter>();
             foreach (BuiltInParameter bip in candidates)
             {
-                Parameter sample = SampleParameter(bip);
+                Parameter sample = SampleParameter(bip, out bool onTypes);
+                // Some elements carry it on their type (e.g. Width of door families): a native filter would drop them.
+                if (onTypes) return null;
                 if (sample == null) continue;
                 FilterRule filterRule = BuildRule(bip, sample, rule);
                 if (filterRule == null) return null;
@@ -398,8 +459,14 @@ namespace RevitMcpNext.Addin
             return new List<BuiltInParameter>();
         }
 
-        private Parameter SampleParameter(BuiltInParameter bip)
+        /// <summary>
+        /// The first instance parameter for bip among up to 200 candidates. <paramref name="onTypes"/> is true when a
+        /// sampled element lacks it but its type has it (mixed instance/type parameter: managed evaluation only).
+        /// </summary>
+        private Parameter SampleParameter(BuiltInParameter bip, out bool onTypes)
         {
+            onTypes = false;
+            Parameter found = null;
             try
             {
                 FilteredElementCollector collector = NewCollector();
@@ -407,7 +474,12 @@ namespace RevitMcpNext.Addin
                 foreach (Element element in collector)
                 {
                     Parameter parameter = element.get_Parameter(bip);
-                    if (parameter != null) return parameter;
+                    if (parameter != null) found = found ?? parameter;
+                    else if (!ElementTypes && Rows.TypeOf(element)?.get_Parameter(bip) != null)
+                    {
+                        onTypes = true;
+                        return null;
+                    }
                     if (++scanned > 200) break;
                 }
             }
@@ -415,7 +487,7 @@ namespace RevitMcpNext.Addin
             {
                 // Fall back to a post-filter.
             }
-            return null;
+            return found;
         }
 
         private static FilterRule BuildRule(BuiltInParameter bip, Parameter sample, WhereRule rule)
@@ -533,6 +605,14 @@ namespace RevitMcpNext.Addin
         /// <summary>Managed evaluation of a where rule (instance parameter first, then type parameter).</summary>
         public static bool Evaluate(Element element, WhereRule rule)
         {
+            if (rule.Op == "in")
+            {
+                foreach (string item in InValues(rule.Value))
+                {
+                    if (Evaluate(element, new WhereRule { Param = rule.Param, Op = "=", Value = item, Text = rule.Text })) return true;
+                }
+                return false;
+            }
             Parameter parameter = ParamValues.Resolve(element, rule.Param) ?? ParamValues.Resolve(Rows.TypeOf(element), rule.Param);
             if (parameter == null)
             {
@@ -545,7 +625,14 @@ namespace RevitMcpNext.Addin
                             !(parameter.StorageType == StorageType.ElementId && parameter.AsElementId() == ElementId.InvalidElementId);
             if (rule.Op == "empty") return !hasValue;
             if (rule.Op == "notempty") return hasValue;
-            if (!hasValue) return rule.Op == "!=";
+            if (!hasValue) return rule.Op == "!=" || rule.Op == "notcontains";
+            if (IsTextOp(rule.Op))
+            {
+                string text = parameter.StorageType == StorageType.String ? parameter.AsString()
+                    : parameter.StorageType == StorageType.ElementId ? Resolve.SafeGet(element.Document, parameter.AsElementId())?.Name ?? ParamValues.Display(parameter)
+                    : ParamValues.Display(parameter);
+                return CompareText(text, rule);
+            }
 
             switch (parameter.StorageType)
             {
@@ -618,7 +705,10 @@ namespace RevitMcpNext.Addin
                 case "=": return string.Equals(value, rule.Value, StringComparison.OrdinalIgnoreCase);
                 case "!=": return !string.Equals(value, rule.Value, StringComparison.OrdinalIgnoreCase);
                 case "contains": return value.IndexOf(rule.Value, StringComparison.OrdinalIgnoreCase) >= 0;
+                case "notcontains": return value.IndexOf(rule.Value, StringComparison.OrdinalIgnoreCase) < 0;
                 case "startswith": return value.StartsWith(rule.Value, StringComparison.OrdinalIgnoreCase);
+                case "endswith": return value.EndsWith(rule.Value, StringComparison.OrdinalIgnoreCase);
+                case "in": return InValues(rule.Value).Any(v => string.Equals(value, v, StringComparison.OrdinalIgnoreCase));
                 case "empty": return value.Length == 0;
                 case "notempty": return value.Length > 0;
                 case ">": return string.Compare(value, rule.Value, StringComparison.OrdinalIgnoreCase) > 0;

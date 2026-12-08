@@ -1,11 +1,12 @@
 {
   "toolsListBytes": {
-    "default": 77661,
-    "withOptIn": 78649,
-    "core": 32267
+    "default": 81637,
+    "withOptIn": 82625,
+    "core": 33995,
+    "compact": 48384
   },
   "perTool": {
-    "status": 920,
+    "status": 961,
     "set_target": 631,
     "list": 2633,
     "find_elements": 2683,
@@ -13,23 +14,23 @@
     "get_view": 720,
     "read_schedule": 1166,
     "read_family": 896,
-    "check_model": 1758,
+    "check_model": 1903,
     "get_quantities": 1283,
     "get_changes": 655,
     "read_many": 823,
-    "capture": 1845,
+    "capture": 2059,
     "ui": 2477,
-    "create_elements": 5992,
-    "place_family": 2793,
-    "modify_elements": 4615,
+    "create_elements": 5871,
+    "place_family": 3248,
+    "modify_elements": 5754,
     "set_parameters": 1567,
-    "edit_types": 2184,
+    "edit_types": 2833,
     "edit_views": 4848,
     "view_graphics": 3144,
-    "edit_sheets": 3042,
-    "annotate": 4517,
+    "edit_sheets": 3257,
+    "annotate": 4819,
     "edit_schedules": 2376,
-    "edit_family": 3414,
+    "edit_family": 4351,
     "mep": 3181,
     "structure": 2879,
     "manage_document": 2975,
@@ -68,6 +69,6 @@
     "p95GrowthMax": 0.2,
     "pageSlackBytes": 600
   },
-  "updatedAt": "2026-10-11",
+  "updatedAt": "2026-12-08",
   "note": "Generated from contracts/src/catalog/checks.ts GATES (npm run gen:catalog -- --update-baseline). toolsListBytes/perTool are the §15 growth baseline (> 5 % growth needs an update in the same commit); outputs and t1 are the e2e output budgets (T1)."
 }

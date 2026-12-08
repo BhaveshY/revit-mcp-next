@@ -39,9 +39,9 @@ function optionalList(opt: string, more?: string): string[] {
   return [opt, more ?? ""].join(",").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-function opSummary(spec: ToolSpec, op: string): Record<string, unknown> {
+function opSummary(spec: ToolSpec, op: string, shared: ReadonlySet<string> = new Set()): Record<string, unknown> {
   const o = spec.ops[op]!;
-  const out: Record<string, unknown> = { required: requiredList(o.req), optional: optionalList(o.opt, o.moreOpt) };
+  const out: Record<string, unknown> = { required: requiredList(o.req), optional: optionalList(o.opt, o.moreOpt).filter((p) => !shared.has(p)) };
   if (o.examples[0]) out.example = o.examples[0];
   if (o.meta.min !== 2024) out.min = o.meta.min;
   if (o.meta.blast.length) out.confirm = o.meta.blast;
@@ -55,14 +55,20 @@ function opSummary(spec: ToolSpec, op: string): Record<string, unknown> {
 export function helpTool(spec: ToolSpec): ToolOutcome {
   const ops = Object.keys(spec.ops);
   const data: Record<string, unknown> = { tool: spec.name, description: spec.description };
+  // Optional params every op accepts are listed once under every_op instead of in each op (list: 34 kinds x 17 names).
+  const shared = new Set<string>();
+  if (spec.discriminator && ops.length > 1) {
+    const [first, ...rest] = ops.map((op) => optionalList(spec.ops[op]!.opt, spec.ops[op]!.moreOpt));
+    for (const p of first!) if (rest.every((list) => list.includes(p))) shared.add(p);
+  }
   if (spec.discriminator) {
     data.discriminator = spec.discriminator;
-    data.ops = Object.fromEntries(ops.map((op) => [op, opSummary(spec, op)]));
+    data.ops = Object.fromEntries(ops.map((op) => [op, opSummary(spec, op, shared)]));
   } else {
     Object.assign(data, opSummary(spec, ""));
   }
-  const tail = TAIL_PARAMS.filter((p) => p in spec.properties);
-  if (tail.length) data.every_op = tail;
+  const tail = TAIL_PARAMS.filter((p) => p in spec.properties && !shared.has(p));
+  if (shared.size || tail.length) data.every_op = [...shared, ...tail];
   const firstOp = ops[0] ?? "";
   return {
     status: "ok",
@@ -87,7 +93,10 @@ function paramDoc(p: ParamSpec): Record<string, unknown> {
 export function helpOp(spec: ToolSpec, op: string): ToolOutcome {
   const o = spec.ops[op]!;
   const props = fullProperties(spec);
-  const names = new Set([...requiredList(o.req).flatMap((g) => g.split(/[|+]/)), ...optionalList(o.opt, o.moreOpt), ...TAIL_PARAMS.filter((p) => p in props)]);
+  // The shared tail params (doc, preview, confirm, units) are named, not re-described: their schema text is in tools/list.
+  const tail = TAIL_PARAMS.filter((p) => p in props);
+  const names = new Set([...requiredList(o.req).flatMap((g) => g.split(/[|+]/)), ...optionalList(o.opt, o.moreOpt)]);
+  for (const p of tail) names.delete(p);
   if (spec.discriminator) names.delete(spec.discriminator);
   const params: Record<string, unknown> = {};
   for (const name of names) if (props[name]) params[name] = paramDoc(props[name]!);
@@ -99,13 +108,15 @@ export function helpOp(spec: ToolSpec, op: string): ToolOutcome {
     required: requiredList(o.req),
     optional: optionalList(o.opt, o.moreOpt),
     params,
+    ...(tail.length ? { every_op: tail } : {}),
     examples: o.examples.slice(0, 3),
     kind: o.meta.kind,
-    min: o.meta.min,
-    confirm: o.meta.blast.length ? o.meta.blast : null,
-    job: o.meta.job,
-    needs_active_doc: o.meta.ui,
-    change_set: o.meta.cs,
+    // Registry facts at their defaults (Revit 2024+, no confirm, no job, no active doc, change_set ok) are left out.
+    ...(o.meta.min !== 2024 ? { min: o.meta.min } : {}),
+    ...(o.meta.blast.length ? { confirm: o.meta.blast } : {}),
+    ...(o.meta.job !== "never" ? { job: o.meta.job } : {}),
+    ...(o.meta.ui ? { needs_active_doc: true } : {}),
+    ...(spec.name !== "change_set" && o.meta.kind === "write" && !o.meta.cs ? { change_set: false } : {}),
     scope: o.meta.scope,
     ...(o.api ? { api: o.api } : {}),
     ...(o.errors?.length ? { errors: o.errors } : {}),

@@ -1,6 +1,6 @@
 // Catalog entry for `edit_types` (SPEC Appendix A/B). The advertised part must stay equal to docs/design/SPEC-catalog.mjs
 // unless the lead approves a surface change (e2e/budgets.json baseline). Lanes extend examples, help and errors.
-import { I, meta, OA, op, P, pct, S, WD, WRITE, WRITE_TAIL } from "../params.js";
+import { E, I, meta, OA, op, P, pct, S, SA, syn, WD, WRITE, WRITE_TAIL } from "../params.js";
 import type { ToolSpec } from "../types.js";
 
 const M = meta(WRITE);
@@ -8,14 +8,14 @@ const M = meta(WRITE);
 export const tool: ToolSpec = {
   name: "edit_types",
   title: "Edit types and materials",
-  description: "Types and materials: duplicate, rename or delete a type; set wall/floor/roof/ceiling layers; default type per category; create or edit materials (color, transparency, patterns); rename a family.",
+  description: "Types and materials: duplicate, rename or delete a type; set wall/floor/roof/ceiling layers; default type per category; create or edit materials (color, transparency, patterns); project parameters; rename a family.",
   group: "write",
   annotations: WD,
   discriminator: "op",
   profiles: ["full"],
   properties: {
     type: P.type,
-    name: S("New name."),
+    name: S("New name (add_project_param: parameter name)."),
     category: S("set_default: category."),
     family: S("Family name."),
     material: S("Material name (material_create: copy from this one)."),
@@ -24,6 +24,10 @@ export const tool: ToolSpec = {
     transparency: pct(I("0-100.")),
     surface_pattern: S("Fill pattern name for surfaces."),
     cut_pattern: S("Fill pattern name for cut."),
+    categories: SA("add_project_param: category names to bind to."),
+    data: S("add_project_param: text|length|area|volume|angle|number|integer|yesno|material|url. Default text."),
+    kind: syn(E(["instance","type"], "add_project_param: default instance."), {"typeparameter":"type","instanceparameter":"instance"}),
+    group: S("add_project_param: properties group (Identity Data, Dimensions, Text, Construction, Other...). Default Identity Data."),
     ...WRITE_TAIL,
   },
   required: ["op"],
@@ -54,6 +58,11 @@ export const tool: ToolSpec = {
     }),
     material_edit: op("material", "name,color,transparency,surface_pattern,cut_pattern", M, [{"op":"material_edit","material":"EBA Brick","transparency":20}, {"op":"material_edit","material":"EBA Brick","surface_pattern":"Solid fill","cut_pattern":"none"}], {
       api: "Material.Color / Transparency / SurfaceForegroundPatternId / CutForegroundPatternId",
+    }),
+    add_project_param: op("name,categories", "data,kind,group", M, [{"op":"add_project_param","name":"Fire Rating","categories":["Doors"]}, {"op":"add_project_param","name":"Finish Area","categories":["Rooms","Areas"],"data":"area","group":"Dimensions"}, {"op":"add_project_param","name":"Supplier","categories":["Furniture"],"kind":"type"}], {
+      help: "Creates a shared project parameter bound to the categories (via a temporary shared parameter file; Revit's own shared parameter file setting is restored). A name already bound gives NAME_TAKEN.",
+      api: "Document.ParameterBindings.Insert(ExternalDefinition, InstanceBinding/TypeBinding, GroupTypeId)",
+      errors: ["NAME_TAKEN", "NOT_FOUND", "INVALID_ARGS"],
     }),
     rename_family: op("family,name", "", M, [{"op":"rename_family","family":"Single-Flush","name":"EBA Door Single"}], { help: "Loadable families only (system families have no family element).", api: "Family.Name", errors: ["NAME_TAKEN"] }),
   },

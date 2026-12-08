@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "ui",
   annotations: W_IDEM,
   discriminator: "op",
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     ids: P.ids,
     from: P.from,

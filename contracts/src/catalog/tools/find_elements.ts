@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "read",
   annotations: RO_IDEM,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     category: P.category,
     class: S("Revit API class, e.g. Wall, FamilyInstance, Floor."),

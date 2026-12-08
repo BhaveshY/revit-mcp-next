@@ -173,7 +173,7 @@ export interface BrokerServices {
   homeInstalled: boolean;
   build: { version: string; gitSha: string; sdk?: string };
   startedAt: number;
-  profile: "core" | "full";
+  profile: "core" | "compact" | "full";
   structured: boolean;
   /** run_csharp is listed (enableCodeExecution was true at start). */
   codeExecutionListed: boolean;

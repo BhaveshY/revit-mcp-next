@@ -112,6 +112,8 @@ namespace RevitMcpNext.Addin
                         case "!=": return ParameterFilterRuleFactory.CreateNotEqualsRule(id, rule.Value);
                         case "contains": return ParameterFilterRuleFactory.CreateContainsRule(id, rule.Value);
                         case "startswith": return ParameterFilterRuleFactory.CreateBeginsWithRule(id, rule.Value);
+                        case "endswith": return ParameterFilterRuleFactory.CreateEndsWithRule(id, rule.Value);
+                        case "notcontains": return ParameterFilterRuleFactory.CreateNotContainsRule(id, rule.Value);
                         case ">": return ParameterFilterRuleFactory.CreateGreaterRule(id, rule.Value);
                         case ">=": return ParameterFilterRuleFactory.CreateGreaterOrEqualRule(id, rule.Value);
                         case "<": return ParameterFilterRuleFactory.CreateLessRule(id, rule.Value);

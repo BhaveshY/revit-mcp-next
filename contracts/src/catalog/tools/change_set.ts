@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "control",
   annotations: WD,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     ops: {"type":"array","description":"[{tool, op, ...that op's params}].","items":{"type":"object","properties":{"tool":{"type":"string","enum":["create_elements","place_family","modify_elements","set_parameters","edit_types","edit_views","view_graphics","edit_sheets","annotate","edit_schedules","edit_family","mep","structure","manage_document","worksharing","links"],"description":"Write tool."},"op":{"type":"string","description":"That tool's op."}},"required":["tool","op"]}},
     name: S("Undo history name. Default 'change_set'."),

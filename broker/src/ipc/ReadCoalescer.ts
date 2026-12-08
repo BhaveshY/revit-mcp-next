@@ -29,7 +29,11 @@ export class ReadCoalescer<T> {
         if (done) return;
         done = true;
         current.refs -= 1;
-        if (current.refs <= 0) current.controller.abort();
+        if (current.refs <= 0) {
+          // Unlist before aborting: a fresh identical read must start its own call, not join the dying one.
+          if (this.inflight.get(key) === current) this.inflight.delete(key);
+          current.controller.abort();
+        }
       };
       if (signal) {
         if (signal.aborted) {

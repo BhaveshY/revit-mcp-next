@@ -71,7 +71,7 @@ export const GATES = {
 
 /** e2e/budgets.json (committed baseline). */
 export interface Budgets {
-  toolsListBytes: { default: number; withOptIn: number; core: number };
+  toolsListBytes: { default: number; withOptIn: number; core: number; compact?: number };
   perTool?: Record<string, number>;
   /** Copies of GATES (generated; e2e reads its output budgets from here). */
   gates?: Record<string, unknown>;
@@ -85,9 +85,11 @@ export interface SurfaceStats {
   toolCount: number;
   toolCountWithOptIn: number;
   coreToolCount: number;
+  compactToolCount: number;
   toolsListBytesDefault: number;
   toolsListBytesWithOptIn: number;
   toolsListBytesCore: number;
+  toolsListBytesCompact: number;
   maxDescriptionChars: number;
   maxSchemaDepth: number;
   registryKeys: number;
@@ -141,6 +143,7 @@ export function surfaceStats(): SurfaceStats {
   const all = toolsList({ includeOptIn: true }).tools;
   const def = toolsList({}).tools;
   const core = toolsList({ profile: "core" }).tools;
+  const compact = toolsList({ profile: "compact" }).tools;
   const perTool: Record<string, number> = {};
   let largest: [string, number] = ["", 0];
   for (const t of all) {
@@ -152,9 +155,11 @@ export function surfaceStats(): SurfaceStats {
     toolCount: def.length,
     toolCountWithOptIn: all.length,
     coreToolCount: core.length,
+    compactToolCount: compact.length,
     toolsListBytesDefault: bytes({ tools: def }),
     toolsListBytesWithOptIn: bytes({ tools: all }),
     toolsListBytesCore: bytes({ tools: core }),
+    toolsListBytesCompact: bytes({ tools: compact }),
     maxDescriptionChars: Math.max(...all.map((t) => t.description.length)),
     maxSchemaDepth: Math.max(...all.map((t) => schemaDepth(t.inputSchema))),
     registryKeys: REGISTRY.length,
@@ -240,6 +245,29 @@ export function checkCatalog(failures: string[], warnings: string[]): void {
   }
   const core = listedTools({ profile: "core" });
   if (core.length !== GATES.coreToolCount) failures.push(`core profile has ${core.length} tools, expected ${GATES.coreToolCount}`);
+  for (const key of unreachableKeys("compact")) failures.push(`compact profile is not lossless: ${key} is neither listed nor reachable through read_many/change_set`);
+  for (const tool of core) if (!tool.profiles.includes("compact")) failures.push(`${tool.name}: core tools are also in the compact profile`);
+}
+
+/**
+ * Registry keys a profile cannot reach: not on a listed tool, not a read tool that read_many runs, not a change_set op
+ * (cs:true on a write tool change_set accepts). Opt-in tools (run_csharp) are excluded. The compact profile has none.
+ */
+export function unreachableKeys(profile: "core" | "compact"): string[] {
+  const listed = new Set(listedTools({ profile, includeOptIn: true }).map((t) => t.name));
+  const enumOf = (tool: string, param: string): string[] => {
+    const items = byName.get(tool)?.properties[param]?.items as ParamSpec | undefined;
+    return (items?.properties?.tool?.enum ?? []) as string[];
+  };
+  const viaReadMany = listed.has("read_many") ? new Set(enumOf("read_many", "calls")) : new Set<string>();
+  const viaChangeSet = listed.has("change_set") ? new Set(enumOf("change_set", "ops")) : new Set<string>();
+  return REGISTRY.filter((r) => {
+    const spec = byName.get(r.tool)!;
+    if (spec.optIn || listed.has(r.tool)) return false;
+    if (viaReadMany.has(r.tool) && r.kind === "read") return false;
+    if (viaChangeSet.has(r.tool) && r.cs) return false;
+    return true;
+  }).map((r) => r.key);
 }
 
 function checkTool(tool: ToolSpec, failures: string[], warnings: string[]): void {
@@ -307,6 +335,8 @@ export function runChecks(budgets: Budgets | null): CheckResult {
     growth(stats.toolsListBytesDefault, budgets.toolsListBytes.default, "tools/list (default)");
     growth(stats.toolsListBytesWithOptIn, budgets.toolsListBytes.withOptIn, "tools/list (with run_csharp)");
     growth(stats.toolsListBytesCore, budgets.toolsListBytes.core, "tools/list (core)");
+    if (budgets.toolsListBytes.compact !== undefined) growth(stats.toolsListBytesCompact, budgets.toolsListBytes.compact, "tools/list (compact)");
+    else warnings.push("e2e/budgets.json has no compact baseline; run npm run gen:catalog -- --update-baseline");
     // budgets.json is generated from GATES: a drift means the file was edited by hand or not regenerated.
     if (budgets.outputs && !deepEqual(budgets.outputs, GATES.outputs)) failures.push("e2e/budgets.json outputs differ from GATES.outputs; run npm run gen:catalog -- --update-baseline");
     if (budgets.t1 && !deepEqual(budgets.t1, GATES.t1)) failures.push("e2e/budgets.json t1 differs from GATES.t1; run npm run gen:catalog -- --update-baseline");

@@ -105,7 +105,8 @@ export const TOPICS: HelpTopic[] = [
     text: lines(
       "full (default): all 37 tools (run_csharp is added only when the user enabled code execution).",
       "core (REVIT_MCP_NEXT_PROFILE=core): 17 tools: status, set_target, list, find_elements, describe_elements, get_view, capture, ui, create_elements, place_family, modify_elements, set_parameters, change_set, undo, job_status, help, read_many.",
-      "core is lossy: every read is reachable through read_many and every non-lifecycle write through change_set, but documents (open/save/close), worksharing, links reload, export, model delivery, cancel_job and run_csharp are not reachable.",
+      "compact (REVIT_MCP_NEXT_PROFILE=compact): the 17 core tools plus manage_document, worksharing, links, export, model_delivery, edit_family and cancel_job (24 tools, about half of full). Lossless: every other read runs through read_many, every other write op through change_set; help search names the exact wrapper call.",
+      "core is lossy: every read is reachable through read_many and every non-lifecycle write through change_set, but documents (open/save/close), worksharing, links reload, export, model delivery, family open/load/save, cancel_job and run_csharp are not reachable.",
       "tools/list never varies per connection, only per server configuration."
     ),
   },

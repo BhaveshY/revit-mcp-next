@@ -302,7 +302,8 @@ export function outcomeFromResult(ctxIn: ToolContext, r: AddinResult): ToolOutco
     const code = r.code ?? "INTERNAL_ERROR";
     if (code === "READ_STILL_RUNNING" || code === "WRITE_STILL_RUNNING") {
       const ref = (r.details?.ref as string | undefined) ?? r.jobRef ?? r.writeId;
-      const fix = renderFix({ code, tool: ctx.tool, op: ctx.op, key: ctx.key, args: ctx.effectiveArgs, details: { ...(r.details ?? {}), ref }, doc: resolved });
+      const listedNames = new Set(ctx.services.tools.listed().map((t) => t.name));
+      const fix = renderFix({ code, tool: ctx.tool, op: ctx.op, key: ctx.key, args: ctx.effectiveArgs, details: { ...(r.details ?? {}), ref }, doc: resolved, listedNames });
       return {
         ...base,
         status: "running",

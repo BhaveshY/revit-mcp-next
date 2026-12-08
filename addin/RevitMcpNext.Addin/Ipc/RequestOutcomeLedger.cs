@@ -316,19 +316,26 @@ namespace RevitMcpNext.Addin.Ipc
 
         private void PruneUnsafe(DateTime now)
         {
-            while (_order.Count > 0)
+            // Oldest first. A running entry is kept but never blocks pruning of the terminal ones behind it.
+            LinkedListNode<string> node = _order.First;
+            while (node != null)
             {
-                string oldestId = _order.First.Value;
-                if (!_entries.TryGetValue(oldestId, out LedgerEntry oldest))
+                LinkedListNode<string> next = node.Next;
+                if (!_entries.TryGetValue(node.Value, out LedgerEntry oldest))
                 {
-                    _order.RemoveFirst();
+                    _order.Remove(node);
+                    node = next;
                     continue;
                 }
-                bool expired = oldest.IsTerminal && now - (oldest.CompletedAtUtc ?? oldest.AcceptedAtUtc) > TimeToLive;
-                bool overCapacity = _entries.Count >= Capacity && oldest.IsTerminal;
-                if (!expired && !overCapacity) break;
-                _order.RemoveFirst();
-                _entries.Remove(oldestId);
+                if (oldest.IsTerminal)
+                {
+                    bool expired = now - (oldest.CompletedAtUtc ?? oldest.AcceptedAtUtc) > TimeToLive;
+                    bool overCapacity = _entries.Count >= Capacity;
+                    if (!expired && !overCapacity) break;
+                    _order.Remove(node);
+                    _entries.Remove(node.Value);
+                }
+                node = next;
             }
         }
 

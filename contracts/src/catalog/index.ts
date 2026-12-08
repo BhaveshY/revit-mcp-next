@@ -214,7 +214,7 @@ export function advertisedTool(tool: ToolSpec): AdvertisedTool {
 }
 
 export interface ListOptions {
-  /** "full" (default) or "core" (REVIT_MCP_NEXT_PROFILE=core). */
+  /** "full" (default), "compact" (REVIT_MCP_NEXT_PROFILE=compact) or "core" (REVIT_MCP_NEXT_PROFILE=core). */
   profile?: Profile;
   /** List opt-in tools (run_csharp) — only when enableCodeExecution was true at broker start. */
   includeOptIn?: boolean;

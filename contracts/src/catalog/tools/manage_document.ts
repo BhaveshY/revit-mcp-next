@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "write",
   annotations: WD_OPEN,
   discriminator: "op",
-  profiles: ["full"],
+  profiles: ["compact", "full"],
   properties: {
     path: S("File path (.rvt, .rfa)."),
     template: S("Template .rte/.rft path or name. new_project default: settings template."),

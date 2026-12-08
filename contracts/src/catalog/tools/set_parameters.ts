@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "write",
   annotations: W,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     ids: SA("Element, type, view or sheet ids; ['project_info'] for project info."),
     from: P.from,

@@ -55,6 +55,9 @@ export async function pollJob(o: JobPollOptions): Promise<JobPollResult> {
         // Gone or forgotten: the persisted record is the truth.
         const persisted = await readJobRecord(o.channel.home, o.channel.instanceId, o.jobId);
         if (persisted && isTerminalJobState(persisted.state)) return { terminal: true, status: persisted, result: persisted.result ?? null, failure: null };
+        // A control pipe that stays busy says nothing about the job, which was accepted and may well be running:
+        // report it as running (the caller hands out j#) instead of a "nothing was sent" error that invites a duplicate.
+        if (TRANSIENT.has(code)) return { terminal: false, status: persisted ?? status, result: null, failure: null };
         // REVIT_EXITED without a terminal record: the job was interrupted (job_status reports it that way).
         return { terminal: false, status: persisted ?? status, result: null, failure: r };
       }

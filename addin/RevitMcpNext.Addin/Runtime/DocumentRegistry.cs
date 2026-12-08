@@ -1445,6 +1445,12 @@ namespace RevitMcpNext.Addin
             state.Dirty = true;
         }
 
+        /// <summary>True while the document with this rid is open (not capped like the snapshot's doc list).</summary>
+        public bool HasDoc(long rid)
+        {
+            lock (_gate) return _docs.ContainsKey(rid);
+        }
+
         /// <summary>Builds and swaps a new snapshot, then raises <see cref="SnapshotChanged"/> (outside the lock).</summary>
         public void Publish()
         {

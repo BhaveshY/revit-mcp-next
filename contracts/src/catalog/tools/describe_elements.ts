@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "read",
   annotations: RO_IDEM,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     ids: P.ids,
     from: P.from,
@@ -24,6 +24,6 @@ export const tool: ToolSpec = {
     doc: P.doc,
   },
   ops: {
-    "": op("ids/from", "params,include,match,link,page,doc", M, [{"ids":["304512"],"include":["type","relations"]}, {"from":"r3","params":"all","match":"Fire"}, {"from":"selection","params":"names"}, {"ids":["304512"],"include":["geometry","connectors"],"params":"none"}], { help: "At most 50 elements per page. params: writable (default) = values you can set, all = every value plus read_only names, names = name: kind rw|ro. Values: lengths mm, areas m2, volumes m3, angles deg, Yes/No booleans, element params as ids. Keys are English labels; duplicates get a [bip:X] suffix that set_parameters accepts. Dimension elements carry value, segments and stable refs for annotate op=dimension refs=.", api: "Element.Parameters, HostObject.FindInserts, ConnectorManager", errors: ["NOT_FOUND", "INVALID_ARGS", "HANDLE_EXPIRED"] }),
+    "": op("ids/from", "params,include,match,link,page,doc", M, [{"ids":["304512"],"include":["type","relations"]}, {"from":"r3","params":"all","match":"Fire"}, {"from":"selection","params":"names"}, {"ids":["304512"],"include":["geometry","connectors"],"params":"none"}], { help: "At most 50 elements per page. params: writable (default) = values you can set, all = every value plus read_only names, names = name: kind rw|ro. Values: lengths mm, areas m2, volumes m3, angles deg, Yes/No booleans, element params as ids. Keys are English labels; duplicates get a [bip:X] suffix that set_parameters accepts. Dimension elements carry value, segments and stable refs for annotate op=dimension refs=. Rooms with include geometry or relations add room_spatial {bbox_mm, center_mm, polygon_mm, walls:[{id, side, start, end, midpoint, length_mm, exterior, inserts}]} (sides use project axes, +Y = north).", api: "Element.Parameters, HostObject.FindInserts, ConnectorManager", errors: ["NOT_FOUND", "INVALID_ARGS", "HANDLE_EXPIRED"] }),
   },
 };

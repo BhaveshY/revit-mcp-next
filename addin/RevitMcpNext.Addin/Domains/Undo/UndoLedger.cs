@@ -75,8 +75,13 @@ namespace RevitMcpNext.Addin.Undo
             lock (Gate)
             {
                 if (ReferenceEquals(_attachedTo, registry)) return true;
-                if (_attachedTo != null) _attachedTo.DocumentChangeRecorded -= OnRecorded;
+                if (_attachedTo != null)
+                {
+                    _attachedTo.DocumentChangeRecorded -= OnRecorded;
+                    _attachedTo.SnapshotChanged -= OnSnapshot;
+                }
                 registry.DocumentChangeRecorded += OnRecorded;
+                registry.SnapshotChanged += OnSnapshot;
                 if (_attachedTo == null) ChangeEngine.Committed += OnCommitted;
                 _attachedTo = registry;
                 Records.Clear();
@@ -138,6 +143,33 @@ namespace RevitMcpNext.Addin.Undo
                 {
                     if (outcome?.Details != null) record.Details.AddRange(outcome.Details);
                 }
+            }
+        }
+
+        /// <summary>Drops the records of closed documents (rids are never reused, so they could only pile up).</summary>
+        private static void OnSnapshot(DocSnapshot snapshot)
+        {
+            try
+            {
+                DocumentRegistry registry;
+                List<long> rids;
+                lock (Gate)
+                {
+                    if (Records.Count == 0) return;
+                    registry = _attachedTo;
+                    rids = Records.Keys.ToList();
+                }
+                if (registry == null) return;
+                List<long> closed = rids.Where(rid => !registry.HasDoc(rid)).ToList();
+                if (closed.Count == 0) return;
+                lock (Gate)
+                {
+                    foreach (long rid in closed) Records.Remove(rid);
+                }
+            }
+            catch (Exception ex)
+            {
+                DiagnosticsLogger.Warn("undo", "Pruning closed documents failed: " + ex.Message);
             }
         }
 

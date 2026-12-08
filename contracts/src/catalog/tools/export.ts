@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "write",
   annotations: {"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true},
   discriminator: "format",
-  profiles: ["full"],
+  profiles: ["compact", "full"],
   properties: {
     format: syn(E(["pdf","dwg","dxf","ifc","nwc","image","csv","fbx","gbxml"], "File format."), {"navisworks":"nwc","autocad":"dwg","png":"image","jpg":"image","picture":"image","xml":"gbxml"}),
     views: SA("Views/sheets (names, numbers, ids), or ['all_sheets'], ['set:<sheet set>']. Default active view."),

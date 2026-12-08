@@ -277,6 +277,18 @@ export class Session {
     return true;
   }
 
+  private lastFailure: { sig: string; count: number } | null = null;
+
+  /** Record the outcome signature of a top-level call; returns how many times in a row it failed this way (0 = ok). */
+  noteFailure(sig: string | null): number {
+    if (sig === null) {
+      this.lastFailure = null;
+      return 0;
+    }
+    this.lastFailure = this.lastFailure?.sig === sig ? { sig, count: this.lastFailure.count + 1 } : { sig, count: 1 };
+    return this.lastFailure.count;
+  }
+
   takePendingNotices(): string[] {
     return this.pendingNotices.splice(0);
   }

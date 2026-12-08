@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "write",
   annotations: WD_OPEN,
   discriminator: "op",
-  profiles: ["full"],
+  profiles: ["compact", "full"],
   properties: {
     sources: SA("inspect: source .rvt paths."),
     project: S("Project id (recipe library key)."),

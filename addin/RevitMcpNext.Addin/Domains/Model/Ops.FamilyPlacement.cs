@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Architecture;
 using Autodesk.Revit.DB.Structure;
 
 namespace RevitMcpNext.Addin
@@ -47,6 +48,7 @@ namespace RevitMcpNext.Addin
             Element explicitHost = autoHost ? null : WallOps.SingleHost(c, "host");
 
             var placed = new List<FamilyInstance>();
+            string placedBy = null;
             var table = new TableBuilder(new[] { "id", "level", "host", "at" });
             var hostsUsed = new HashSet<long>();
 
@@ -79,13 +81,37 @@ namespace RevitMcpNext.Addin
                     throw OpException.InvalidArgs(c.Args.Field("start"), "'" + Resolve.FullTypeName(symbol) + "' is line based: give start and end",
                         new Dictionary<string, object> { ["op"] = "place", ["type"] = c.Str("type"), ["start"] = new List<object> { 0, 0 }, ["end"] = new List<object> { 3000, 0 } });
                 }
-                List<XYZ> raw = c.Args.Has("points")
-                    ? c.Args.Points("points", PayloadReader.NoZ)
-                    : new List<XYZ> { c.Args.PointOpt("at", PayloadReader.NoZ) ?? throw OpException.InvalidArgs("at", "give at [x,y], points [[x,y],...] or start + end") };
+                HostKind hostKind = HostKindOf(symbol, placement);
+                List<XYZ> raw;
+                if (c.Args.Has("room") && !c.Args.Has("at") && !c.Args.Has("points"))
+                {
+                    Relative target = InRoom(c, symbol, hostKind, level, explicitHost);
+                    raw = new List<XYZ> { target.Point };
+                    explicitHost = target.Host ?? explicitHost;
+                    level = level ?? target.Level;
+                    rotation += target.Rotation;
+                    placedBy = target.Note;
+                }
+                else if (c.Args.Has("along") && !c.Args.Has("at") && !c.Args.Has("points"))
+                {
+                    if (!(explicitHost is Wall alongWall)) throw OpException.InvalidArgs(c.Args.Field("host"), "along needs host = a wall id (or room = a room name/number)");
+                    Curve curve = (alongWall.Location as LocationCurve)?.Curve ?? throw OpException.InvalidArgs(c.Args.Field("host"), "wall " + alongWall.Id.Value + " has no location line");
+                    double fraction = AlongFraction(c, curve.Length, "wall " + alongWall.Id.Value.ToString(CultureInfo.InvariantCulture));
+                    XYZ at = curve.Evaluate(fraction, true);
+                    raw = new List<XYZ> { new XYZ(at.X, at.Y, PayloadReader.NoZ) };
+                    placedBy = "wall " + alongWall.Id.Value.ToString(CultureInfo.InvariantCulture) + " at " + Pct(fraction);
+                }
+                else
+                {
+                    if (c.Args.Has("along")) c.Warn(WarningCodes.ParamIgnored, "along is ignored with at/points (it positions on host or room walls)");
+                    if (c.Args.Has("wall")) c.Warn(WarningCodes.ParamIgnored, "wall is used with room only");
+                    raw = c.Args.Has("points")
+                        ? c.Args.Points("points", PayloadReader.NoZ)
+                        : new List<XYZ> { c.Args.PointOpt("at", PayloadReader.NoZ) ?? throw OpException.InvalidArgs("at", "give at [x,y], points [[x,y],...], start + end, host + along, or room") };
+                }
                 if (raw.Count == 0) throw OpException.InvalidArgs(c.Args.Field("points"), "needs at least one point");
                 if (raw.Count > MaxInstances) throw OpException.InvalidArgs(c.Args.Field("points"), "places at most " + MaxInstances + " instances per call (got " + raw.Count + ")");
 
-                HostKind hostKind = HostKindOf(symbol, placement);
                 for (int index = 0; index < raw.Count; index++)
                 {
                     PlacedRow row = PlaceOne(c, symbol, placement, hostKind, raw[index], level, offset, rotation, explicitHost, allowPinned, index);
@@ -104,11 +130,168 @@ namespace RevitMcpNext.Addin
             table.Total = placed.Count;
             c.Output("type", symbol.Id);
             c.Output("family", family.Id);
-            c.Data(new Dictionary<string, object> { ["type"] = Resolve.FullTypeName(symbol), ["instances"] = table.ToWire() });
+            var data = new Dictionary<string, object> { ["type"] = Resolve.FullTypeName(symbol), ["instances"] = table.ToWire() };
+            if (placedBy != null) data["placed_by"] = placedBy;
+            c.Data(data);
             List<string> levelNames = placed.Select(i => ModelKit.LevelOf(doc, i)?.Name).Where(n => n != null).Distinct().Take(3).ToList();
             c.Summary("placed " + ModelKit.Count(placed.Count, "instance") + " of " + Resolve.FullTypeName(symbol) +
                       (levelNames.Count > 0 ? " on " + string.Join(", ", levelNames) : string.Empty) +
-                      (hostsUsed.Count > 0 ? " in " + ModelKit.Count(hostsUsed.Count, "host") : string.Empty));
+                      (hostsUsed.Count > 0 ? " in " + ModelKit.Count(hostsUsed.Count, "host") : string.Empty) +
+                      (placedBy != null ? " (" + placedBy + ")" : string.Empty));
+        }
+
+        // -------------------------------------------------------------------------------------------------------------
+        // Relative placement: host + along, room (+ wall, along)
+        // -------------------------------------------------------------------------------------------------------------
+
+        /// <summary>Distance from a room wall that freestanding families keep when wall= is given (mm → feet).</summary>
+        private static readonly double WallClearance = Units.MmToFt(600);
+
+        private sealed class Relative
+        {
+            public XYZ Point;
+            public Element Host;
+            public Level Level;
+            public double Rotation;
+            public string Note;
+        }
+
+        /// <summary>
+        /// along: 0-1 fraction, "50%", or a length from the start (negative: from the end; bare numbers in the call's
+        /// units, or with a unit). Returns the fraction of <paramref name="lengthFt"/>; out of range is INVALID_ARGS
+        /// naming the length.
+        /// </summary>
+        private static double AlongFraction(ChangeContext c, double lengthFt, string what, double fallback = 0.5)
+        {
+            if (!c.Args.Has("along")) return fallback;
+            string field = c.Args.Field("along");
+            string text = Convert.ToString(c.Args.Get("along"), CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+            double lengthMm = Units.FtToMm(lengthFt);
+            string range = what + " is " + Math.Round(lengthMm).ToString(CultureInfo.InvariantCulture) + " mm long";
+            double fraction;
+            if (text.EndsWith("%", StringComparison.Ordinal))
+            {
+                if (!double.TryParse(text.TrimEnd('%').Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double percent))
+                    throw OpException.InvalidArgs(field, "'" + text + "' is not a percentage like '50%'");
+                fraction = percent / 100.0;
+            }
+            else if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && number >= 0 && number <= 1 && c.Args.BareLengthToMm <= 1.0)
+            {
+                fraction = number;
+            }
+            else
+            {
+                double? mm = c.Args.MmRawOpt("along");
+                if (!mm.HasValue) throw OpException.InvalidArgs(field, "give a 0-1 fraction, a percentage like '50%', or mm from the start (negative: from the end)");
+                if (Math.Abs(mm.Value) > lengthMm + 0.5) throw OpException.InvalidArgs(field, Math.Round(mm.Value).ToString(CultureInfo.InvariantCulture) + " mm is outside the wall: " + range);
+                fraction = mm.Value >= 0 ? mm.Value / lengthMm : (lengthMm + mm.Value) / lengthMm;
+            }
+            if (fraction < -1e-9 || fraction > 1 + 1e-9) throw OpException.InvalidArgs(field, "must lie on the wall (0-1, 0%-100%, or within the length): " + range);
+            return Math.Max(0, Math.Min(1, fraction));
+        }
+
+        private static string Pct(double fraction) => Math.Round(fraction * 100).ToString(CultureInfo.InvariantCulture) + "%";
+
+        /// <summary>room= (+ wall=, along=): doors/windows on a wall of the room, other families inside it.</summary>
+        private static Relative InRoom(ChangeContext c, FamilySymbol symbol, HostKind hostKind, Level level, Element explicitHost)
+        {
+            Document doc = c.Doc;
+            Room room = RoomSpatial.FindRoom(doc, c.Str("room"), c.Args.Field("room"), level);
+            RoomSpatial spatial = RoomSpatial.Of(room) ?? throw OpException.InvalidArgs(c.Args.Field("room"), RoomSpatial.Label(room) + " is not placed or not enclosed; place it first (create_elements op=room)");
+            string roomLabel = "room " + RoomSpatial.SafeNumber(room) + " " + RoomSpatial.NameOf(room);
+            var result = new Relative { Level = spatial.Level };
+            bool wallHosted = hostKind == HostKind.Wall;
+
+            RoomSpatial.RoomWall wall = null;
+            if (explicitHost is Wall hostWall)
+            {
+                wall = spatial.Walls.FirstOrDefault(w => w.Wall.Id == hostWall.Id);
+                if (wall == null) throw WallChoiceError(c, spatial, "wall " + hostWall.Id.Value + " does not bound " + roomLabel);
+            }
+            else if (c.Args.Has("wall") || wallHosted)
+            {
+                wall = PickWall(c, spatial, roomLabel);
+            }
+
+            if (wallHosted)
+            {
+                double fraction = AlongFraction(c, wall.Length, "the " + roomLabel + " side of wall " + wall.Wall.Id.Value.ToString(CultureInfo.InvariantCulture));
+                XYZ at = RoomSpatial.AlongSpan(wall, fraction);
+                result.Point = new XYZ(at.X, at.Y, PayloadReader.NoZ);
+                result.Host = wall.Wall;
+                result.Note = roomLabel + ", " + wall.Side + " wall " + wall.Wall.Id.Value.ToString(CultureInfo.InvariantCulture) + " at " + Pct(fraction);
+                return result;
+            }
+            if (wall != null)
+            {
+                double fraction = AlongFraction(c, wall.Length, "the " + roomLabel + " side of wall " + wall.Wall.Id.Value.ToString(CultureInfo.InvariantCulture));
+                XYZ at = RoomSpatial.Inward(wall, fraction, WallClearance);
+                result.Point = new XYZ(at.X, at.Y, PayloadReader.NoZ);
+                // Face into the room: the family's +Y (its usual front) along the inward normal.
+                XYZ inward = wall.Outward.Negate();
+                result.Rotation = Math.Atan2(inward.Y, inward.X) - Math.PI / 2;
+                result.Note = roomLabel + ", 600 mm in from the " + wall.Side + " wall " + wall.Wall.Id.Value.ToString(CultureInfo.InvariantCulture);
+                return result;
+            }
+            if (c.Args.Has("along")) c.Warn(WarningCodes.ParamIgnored, "along needs wall= for families placed in a room; placed at the room centre");
+            result.Point = new XYZ(spatial.Center.X, spatial.Center.Y, PayloadReader.NoZ);
+            result.Note = roomLabel + ", centre";
+            return result;
+        }
+
+        /// <summary>wall=: north|south|east|west|exterior|interior or a wall id; omitted = the longest exterior (else longest) wall.</summary>
+        private static RoomSpatial.RoomWall PickWall(ChangeContext c, RoomSpatial spatial, string roomLabel)
+        {
+            if (spatial.Walls.Count == 0) throw new OpException(ErrorCodes.InvalidArgs, c.Args.Field("room") + ": " + roomLabel + " is bounded by no walls (only separators); give at [x,y] instead",
+                new Dictionary<string, object> { ["param"] = c.Args.Field("room"), ["reason"] = "no bounding walls" });
+            string text = (c.Str("wall") ?? string.Empty).Trim().ToLowerInvariant();
+            if (text.Length == 0)
+            {
+                return spatial.Walls.Where(w => w.Exterior).OrderByDescending(w => w.Length).FirstOrDefault()
+                       ?? spatial.Walls.OrderByDescending(w => w.Length).First();
+            }
+            switch (text)
+            {
+                case "n": text = "north"; break;
+                case "s": text = "south"; break;
+                case "e": text = "east"; break;
+                case "w": text = "west"; break;
+                case "ext": case "outside": case "outer": text = "exterior"; break;
+                case "int": case "inside": case "inner": text = "interior"; break;
+            }
+            if (text == "exterior" || text == "interior")
+            {
+                RoomSpatial.RoomWall pick = spatial.Walls.Where(w => w.Exterior == (text == "exterior")).OrderByDescending(w => w.Length).FirstOrDefault();
+                return pick ?? throw WallChoiceError(c, spatial, roomLabel + " has no " + text + " wall");
+            }
+            if (text == "north" || text == "south" || text == "east" || text == "west")
+            {
+                List<RoomSpatial.RoomWall> matches = spatial.Walls.Where(w => w.Side == text).ToList();
+                if (matches.Count == 1) return matches[0];
+                throw WallChoiceError(c, spatial, matches.Count == 0 ? roomLabel + " has no " + text + " wall" : roomLabel + " has " + matches.Count + " " + text + " walls; pass wall = one of their ids");
+            }
+            long? id = long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed) ? parsed : Resolve.LabelledId(text);
+            RoomSpatial.RoomWall byId = id.HasValue ? spatial.Walls.FirstOrDefault(w => w.Wall.Id.Value == id.Value) : null;
+            return byId ?? throw WallChoiceError(c, spatial, "'" + c.Str("wall") + "' is not a side (north|south|east|west|exterior|interior) or the id of a wall bounding " + roomLabel);
+        }
+
+        /// <summary>INVALID_ARGS listing the room's walls (side, id, length, exterior) with an example using the first one.</summary>
+        private static OpException WallChoiceError(ChangeContext c, RoomSpatial spatial, string reason)
+        {
+            List<string> walls = spatial.Walls.Select(w => w.Label).ToList();
+            var example = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (string key in c.Args.Keys) example[key] = c.Args.Get(key);
+            example.Remove("host");
+            if (spatial.Walls.Count > 0) example["wall"] = spatial.Walls[0].Wall.Id.Value.ToString(CultureInfo.InvariantCulture);
+            string field = c.Args.Has("wall") ? c.Args.Field("wall") : c.Args.Field("room");
+            string message = field + ": " + reason + "; its walls: " + (walls.Count == 0 ? "none" : string.Join(", ", walls));
+            return new OpException(ErrorCodes.InvalidArgs, message, new Dictionary<string, object>
+            {
+                ["param"] = field,
+                ["reason"] = reason,
+                ["walls"] = spatial.Walls.Select(w => (object)new Dictionary<string, object> { ["id"] = w.Wall.Id.Value, ["side"] = w.Side, ["length_mm"] = Math.Round(Units.FtToMm(w.Length)), ["exterior"] = w.Exterior }).ToList(),
+                ["example"] = example
+            });
         }
 
         private sealed class PlacedRow
@@ -299,27 +482,39 @@ namespace RevitMcpNext.Addin
                 double z = level != null ? ModelKit.Z(level) : double.NaN;
                 Wall best = null;
                 double bestDistance = double.MaxValue;
+                XYZ bestPoint = null;
+                // The closest wall on any level, so a miss can say where the walls actually are.
+                Wall anyBest = null;
+                double anyDistance = double.MaxValue;
+                XYZ anyPoint = null;
                 foreach (Wall wall in new FilteredElementCollector(doc).OfClass(typeof(Wall)).WhereElementIsNotElementType().Cast<Wall>())
                 {
                     if (!(wall.Location is LocationCurve location)) continue;
                     if (wall.WallType != null && wall.WallType.Kind == WallKind.Curtain) continue;
+                    Curve curve = location.Curve;
+                    IntersectionResult hit = curve.Project(new XYZ(raw.X, raw.Y, curve.GetEndPoint(0).Z));
+                    if (hit == null) continue;
+                    double distance = Geometry.DistanceXY(hit.XYZPoint, p);
+                    if (distance < anyDistance)
+                    {
+                        anyDistance = distance;
+                        anyBest = wall;
+                        anyPoint = hit.XYZPoint;
+                    }
                     if (!double.IsNaN(z))
                     {
                         BoundingBoxXYZ box = wall.get_BoundingBox(null);
                         if (box == null || box.Min.Z > z + Units.MmToFt(1) || box.Max.Z < z + Units.MmToFt(1)) continue;
                     }
-                    Curve curve = location.Curve;
-                    IntersectionResult hit = curve.Project(new XYZ(raw.X, raw.Y, curve.GetEndPoint(0).Z));
-                    if (hit == null) continue;
-                    double distance = Geometry.DistanceXY(hit.XYZPoint, p);
                     if (distance < bestDistance)
                     {
                         bestDistance = distance;
                         best = wall;
+                        bestPoint = hit.XYZPoint;
                     }
                 }
                 if (best != null && bestDistance <= AutoHostRadius) return best;
-                throw OpException.InvalidArgs(field, "no wall within 2000 mm of " + ModelKit.Pt(raw) + (level != null ? " on " + level.Name : string.Empty) + "; draw a wall first or pass host");
+                throw HostMiss(c, field, raw, level, best ?? anyBest, best != null ? bestDistance : anyDistance, best != null ? bestPoint : anyPoint, best != null || level == null);
             }
 
             Type cls = kind == HostKind.Floor ? typeof(Floor) : kind == HostKind.Ceiling ? typeof(Ceiling) : typeof(RoofBase);
@@ -333,6 +528,54 @@ namespace RevitMcpNext.Addin
             if (found != null) return found;
             string what = kind == HostKind.Floor ? "floor" : kind == HostKind.Ceiling ? "ceiling" : "roof";
             throw OpException.InvalidArgs(field, "no " + what + " contains " + ModelKit.Pt(raw) + "; create one first or pass host");
+        }
+
+        /// <summary>
+        /// INVALID_ARGS for host 'auto' without a wall nearby: names the closest wall (id, end points, distance in mm) and,
+        /// for mm input, gives an example with 'at' moved onto that wall's location line.
+        /// </summary>
+        private static OpException HostMiss(ChangeContext c, string field, XYZ raw, Level level, Wall nearest, double distance, XYZ onWall, bool sameLevel)
+        {
+            string reason = "no wall within 2000 mm of " + ModelKit.Pt(raw) + (level != null ? " on " + level.Name : string.Empty);
+            var details = new Dictionary<string, object>(StringComparer.Ordinal) { ["param"] = field };
+            if (nearest != null && nearest.Location is LocationCurve location && onWall != null)
+            {
+                Curve curve = location.Curve;
+                double mm = Units.FtToMm(distance);
+                string levelName = (nearest.Document.GetElement(nearest.LevelId) as Level)?.Name;
+                reason += "; the closest wall is " + nearest.Id.Value.ToString(CultureInfo.InvariantCulture) + " from " + ModelKit.Pt(curve.GetEndPoint(0)) + " to " + ModelKit.Pt(curve.GetEndPoint(1)) +
+                          (levelName != null && !sameLevel ? " on " + levelName : string.Empty) + ", " + mm.ToString("0", CultureInfo.InvariantCulture) + " mm away";
+                details["nearest_wall"] = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["id"] = nearest.Id.Value,
+                    ["start"] = PtList(curve.GetEndPoint(0)),
+                    ["end"] = PtList(curve.GetEndPoint(1)),
+                    ["distance_mm"] = Math.Round(mm),
+                    ["on_wall"] = PtList(onWall),
+                    ["level"] = levelName
+                };
+                string units = c.Args.Str("units");
+                if (sameLevel && (string.IsNullOrEmpty(units) || string.Equals(units, "mm", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var example = new Dictionary<string, object>(StringComparer.Ordinal);
+                    foreach (string key in c.Args.Keys) example[key] = c.Args.Get(key);
+                    example.Remove("points");
+                    example["at"] = PtList(onWall);
+                    details["example"] = example;
+                }
+                reason += sameLevel ? "; move 'at' onto a wall or pass host" : "; draw a wall on this level first or pass host";
+            }
+            else
+            {
+                reason += "; the model has no walls yet: draw a wall first (create_elements op=wall) or pass host";
+            }
+            details["reason"] = reason;
+            return new OpException(ErrorCodes.InvalidArgs, field + ": " + reason, details);
+        }
+
+        private static List<object> PtList(XYZ p)
+        {
+            return new List<object> { Math.Round(Units.FtToMm(p.X), 1), Math.Round(Units.FtToMm(p.Y), 1) };
         }
 
         private static void CheckHost(ChangeContext c, Element host, bool allowPinned)

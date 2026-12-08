@@ -1,6 +1,6 @@
 // Catalog entry for `edit_family` (SPEC Appendix A/B). The advertised part must stay equal to docs/design/SPEC-catalog.mjs
 // unless the lead approves a surface change (e2e/budgets.json baseline). Lanes extend examples, help and errors.
-import { B, E, meta, O, OA, op, S, SA, syn, WD, WRITE, WRITE_TAIL } from "../params.js";
+import { B, E, meta, mm, N, O, OA, op, PT, PTS, S, SA, syn, WD, WRITE, WRITE_TAIL } from "../params.js";
 import type { ErrorSpec } from "../../errors.js";
 import type { ToolSpec } from "../types.js";
 
@@ -70,11 +70,11 @@ const M = meta(WRITE, { scope: "project_or_family", idle: false, tx: "none", inp
 export const tool: ToolSpec = {
   name: "edit_family",
   title: "Edit family parameters and types",
-  description: "Edit a family's parameters and types: add/remove/rename params, formulas, values per type, add/rename/delete types. family= a loaded family (edited, then reloaded) or doc= an open .rfa; save/save_as.",
+  description: "Edit a family: add/remove/rename params, formulas, values per type, add/rename/delete types, ref planes, extrusions. family= a loaded family (edited, then reloaded) or doc= an open .rfa; save/save_as.",
   group: "write",
   annotations: WD,
   discriminator: "op",
-  profiles: ["full"],
+  profiles: ["compact", "full"],
   properties: {
     family: S("Loaded family: edited in the background and reloaded. open: keep it open as doc #n."),
     name: S("Parameter name (type ops: the type name)."),
@@ -95,6 +95,14 @@ export const tool: ToolSpec = {
     overwrite: B("On reload: overwrite project type parameter values. Default: only if this call changed type values."),
     into: SA("load_into: open projects to load into. Default: the pinned project only; more than one asks to confirm."),
     path: S("save_as: .rfa path."),
+    start: mm(PT("add_ref_plane: start [x,y] mm.")),
+    end: mm(PT("add_ref_plane: end [x,y] mm.")),
+    points: mm(PTS("add_extrusion: closed profile [[x,y],...] mm.")),
+    rect: mm(PT("add_extrusion: rectangle [x,y,width,depth] mm.")),
+    height: mm(N("add_extrusion: extrusion depth mm.")),
+    offset: mm(N("add_extrusion: profile height above the reference level mm. Default 0.")),
+    solid: B("add_extrusion: false = void. Default true."),
+    material: S("add_extrusion: material name (created if missing)."),
     ...WRITE_TAIL,
   },
   required: ["op"],
@@ -144,6 +152,14 @@ export const tool: ToolSpec = {
     set_category: op("category", "", M,
       [{"op":"set_category","doc":"#3","category":"Furniture"}],
       { moreOpt: FAMILY_MODE, help: "Changes the category of a family doc (best on an open family doc, doc=). Revit may refuse to reload a family into a project under another category.", api: "Family.FamilyCategory", errors: ["INVALID_ARGS", "NOT_FOUND"] }),
+    add_ref_plane: op("start,end", "name", M,
+      [{"op":"add_ref_plane","doc":"#3","start":[-500,0],"end":[500,0],"name":"Front"},
+       {"op":"add_ref_plane","family":"Desk","start":[0,-500],"end":[0,500]}],
+      { moreOpt: FAMILY_MODE, help: "A vertical reference plane through start->end in plan (z ignored), named when name is given.", api: "FamilyItemFactory.NewReferencePlane", errors: ["NAME_TAKEN", "INVALID_ARGS", "FAMILY_DOC_REQUIRED"] }),
+    add_extrusion: op("points/rect,height", "offset,solid,material", M,
+      [{"op":"add_extrusion","doc":"#3","rect":[-400,-300,800,600],"height":750},
+       {"op":"add_extrusion","family":"Desk","points":[[0,0],[600,0],[600,40],[0,40]],"height":20,"offset":730,"solid":false}],
+      { moreOpt: FAMILY_MODE, help: "A solid (or void with solid:false) extrusion of the closed profile on a horizontal plane at offset, extruded up by height. material is assigned to solids.", api: "FamilyItemFactory.NewExtrusion", errors: ["INVALID_ARGS", "FAMILY_DOC_REQUIRED", "NOT_EDITABLE_FAMILY"] }),
     load_into: op("", "into,overwrite", meta(M, { scope: "family", blast: ["multi_doc"], cs: false }),
       [{"op":"load_into","doc":"#3"},
        {"op":"load_into","doc":"#3","into":["#1","#2"],"overwrite":true}],

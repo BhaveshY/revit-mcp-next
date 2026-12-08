@@ -368,6 +368,26 @@ namespace RevitMcpNext.Addin
                 if (stat.Missing.Count > 0 && stat.ReadOnly.Count == 0)
                 {
                     Element sample = stat.Missing[0];
+                    // A type parameter sent without on:"type": say so; the fix is the same call with on:"type" (or a separate call when mixed with instance params).
+                    if (!(sample is ElementType))
+                    {
+                        ElementType type = TypeOf(c.Doc, sample);
+                        Parameter onType = type == null ? null : ParamValues.Resolve(type, key);
+                        if (onType != null)
+                        {
+                            if (onType.IsReadOnly)
+                            {
+                                throw OpException.InvalidArgs(stat.Field, "'" + key + "' is a read-only type parameter on '" + type.Name + "'; nothing was written");
+                            }
+                            bool hasInstanceKeys = keys.Any(k => !string.Equals(k, key, StringComparison.OrdinalIgnoreCase) && (stats[k].Written > 0 || stats[k].Unchanged > 0));
+                            var details = new Dictionary<string, object> { ["param"] = hasInstanceKeys ? stat.Field : "on", ["kind"] = "parameter", ["value"] = key, ["type_parameter"] = key };
+                            if (!hasInstanceKeys) details["candidates"] = new List<object> { "type" };
+                            throw new OpException(ErrorCodes.NotFound,
+                                "'" + key + "' is a type parameter (of " + (Rows.CategoryLabel(sample) ?? "element") + " type '" + type.Name + "'), not an instance parameter; " +
+                                (hasInstanceKeys ? "set it in a separate call with on:\"type\" (keeping instance parameters without on:\"type\"); nothing was written." : "set it with on:\"type\" (changes every instance of that type); nothing was written."),
+                                details);
+                        }
+                    }
                     IEnumerable<string> names = sample.Parameters.Cast<Parameter>().Where(p => p?.Definition != null && !p.IsReadOnly).Select(ParamValues.KeyOf);
                     List<string> closest = Resolve.Closest(key, names, 6);
                     // No `candidates` on purpose: the generic NOT_FOUND fix would rewrite a nested values key blindly.

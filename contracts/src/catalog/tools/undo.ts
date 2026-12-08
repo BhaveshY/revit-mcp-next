@@ -12,7 +12,7 @@ export const tool: ToolSpec = {
   group: "control",
   annotations: WD,
   discriminator: null,
-  profiles: ["core", "full"],
+  profiles: ["core", "compact", "full"],
   properties: {
     steps: I("1-10. Default 1."),
     redo: B("Redo instead."),
