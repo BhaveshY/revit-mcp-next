@@ -1,7 +1,7 @@
 // Tool module for `edit_family` (P-FAMILY). Every op works through the default handlers (framework/defaults.ts);
 // load_into adds a prepare hook (SPEC §5.9, §6.3 multi_doc, §7.4 projectPin):
-//   - `into` items use the doc grammar (#n, exact title, path, title@year) and must be project docs of the same Revit
-//     as the family doc; without `into` the session's project pin is the target.
+//   - `into` items use the doc grammar (#n, exact title, path, title@year) and must be project or family docs of the
+//     same Revit as the family doc (a family doc target reloads a nested family into its host); without `into` the session's project pin is the target.
 //   - The resolved docs are sent as canonical `rid:<rid>|<docKey>` tokens, so the add-in loads into exactly the docs
 //     the user saw (titles can repeat across folders).
 //   - More than one target doc returns NOT APPLIED (rule multi_doc) naming the docs; the confirm call replays the
@@ -45,7 +45,7 @@ async function prepare(ctx: ToolContext): Promise<void | ToolOutcome> {
       const outcome = await ctx.services.resolver.resolve({
         session: ctx.session,
         doc: item,
-        scope: "project",
+        scope: "any",
         kind: "write",
         key: ctx.key,
         tool: ctx.tool,
@@ -56,11 +56,11 @@ async function prepare(ctx: ToolContext): Promise<void | ToolOutcome> {
         return { ...failed, summary: `into "${item}": ${failed.summary}` };
       }
       const doc = outcome.doc;
-      if (!doc || doc.rid === null || !doc.key) return ctx.fail("DOC_NOT_OPEN", `into "${item}" is not an open project`, { param: "into", title: item });
+      if (!doc || doc.rid === null || !doc.key) return ctx.fail("DOC_NOT_OPEN", `into "${item}" is not an open document`, { param: "into", title: item });
       if (doc.instanceId !== family.instanceId) {
         return ctx.fail(
           "INVALID_ARGS",
-          `into "${item}" is open in Revit ${doc.year}, but the family doc ${stripExt(family.title ?? "")} is in Revit ${family.year}; a family loads only into projects of the same Revit`,
+          `into "${item}" is open in Revit ${doc.year}, but the family doc ${stripExt(family.title ?? "")} is in Revit ${family.year}; a family loads only into documents of the same Revit`,
           { param: "into", reason: "other Revit instance" }
         );
       }
