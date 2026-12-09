@@ -24,6 +24,8 @@ namespace RevitMcpNext.Addin
     /// <item><c>test.inproc_call {key, args, doc?}</c> calls through RevitMcpInProcessBridge (S99).</item>
     /// <item><c>test.window {state: minimize|restore}</c> minimizes or restores the Revit main window (R6 wake latency).</item>
     /// <item><c>test.state</c> returns the last test dialog result and the pump/dialog counters.</item>
+    /// <item><c>test.open_doc {path}</c> opens the file at the next Idling, outside any MCP request, so the add-in treats it
+    /// as a doc the user opened (S76).</item>
     /// </list>
     /// </summary>
     internal static class TestOps
@@ -191,6 +193,15 @@ namespace RevitMcpNext.Addin
             if (main == IntPtr.Zero) return OpResult.Fail(ErrorCodes.RevitRefused, "The Revit main window handle is unknown.");
             bool ok = NativeMethods.ShowWindowAsync(main, state == "minimize" ? NativeMethods.SW_MINIMIZE : NativeMethods.SW_RESTORE);
             return OpResult.Success(new Dictionary<string, object> { ["state"] = state, ["posted"] = ok }, "main window " + state);
+        }
+
+        [Op("test.open_doc", Kind = "read", Scope = "none", Idle = false)]
+        public static OpResult OpenDoc(RequestContext ctx)
+        {
+            string path = ctx.Args.Str("path", null);
+            if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path)) throw OpException.InvalidArgs("path", "must be an existing .rvt or .rfa file");
+            IdleActions.Enqueue(app => app.Application.OpenDocumentFile(path));
+            return OpResult.Success(new Dictionary<string, object> { ["scheduled"] = true, ["path"] = path }, path + " opens at the next Idling");
         }
 
         [Op("test.state", Kind = "read", Scope = "none", Idle = true)]

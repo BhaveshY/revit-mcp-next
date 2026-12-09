@@ -91,6 +91,7 @@ namespace RevitMcpNext.Addin.Revit
         {
             if (_inExecute) return;
             _inExecute = true;
+            DocumentRegistry.McpExecuting = true;
             var elapsed = Stopwatch.StartNew();
             try
             {
@@ -138,6 +139,7 @@ namespace RevitMcpNext.Addin.Revit
             finally
             {
                 _inExecute = false;
+                DocumentRegistry.McpExecuting = false;
                 // Re-raise only for work that can run right away; deferred completions and delayed job steps are
                 // picked up by the pump's watchdog (wake.watchdogMs) instead of a tight Execute loop.
                 bool runnable = _queue.Deferred == null && (_queue.HasPending || (McpRuntime.Jobs?.HasRunnableStep ?? false));

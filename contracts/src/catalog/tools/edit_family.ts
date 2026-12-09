@@ -163,7 +163,7 @@ export const tool: ToolSpec = {
     load_into: op("", "into,overwrite", meta(M, { scope: "family", blast: ["multi_doc"], cs: false }),
       [{"op":"load_into","doc":"#3"},
        {"op":"load_into","doc":"#3","into":["#1","#2"],"overwrite":true}],
-      { help: "Defaults to the session's project pin only; other projects must be named in into (#n or exact title, same Revit). More than one doc returns NOT APPLIED. overwrite (default false) replaces the projects' type parameter values with the family's.",
+      { help: "Defaults to the session's project pin only; other projects or a host family must be named in into (#n or exact title, same Revit). More than one doc returns NOT APPLIED. overwrite (default false) replaces the projects' type parameter values with the family's.",
         api: "Document.LoadFamily(Document, IFamilyLoadOptions)", errors: ["DOC_NOT_OPEN", "PROJECT_DOC_REQUIRED", "FAMILY_DOC_REQUIRED", "REVIT_EDIT_MODE_OR_COMMAND"] }),
     save: op("", "", meta(M, { kind: "lifecycle", scope: "family", tx: "lifecycle", cs: false }),
       [{"op":"save","doc":"#3"}],

@@ -170,6 +170,14 @@ namespace RevitMcpNext.Addin
                     new Dictionary<string, object> { ["doc"] = title, ["editable"] = false });
             }
 
+            // A confirm is not enough here: a batch that auto-confirmed once closed users' open family docs unsaved.
+            if (modified && !save && ctx.Registry != null && !ctx.Registry.OpenedByMcp(target))
+            {
+                throw new OpException(ErrorCodes.UnsupportedOp,
+                    "'" + title + "' has unsaved changes and was not opened through MCP, so it is someone's open work: save it, or close it in Revit.",
+                    new Dictionary<string, object> { ["doc"] = title, ["reason"] = "unsaved_user_doc" });
+            }
+
             bool active = DocFiles.IsActive(ctx.App, target);
             Document switchTo = active ? PickOtherDocument(ctx, target) : null;
             if (active && switchTo == null)

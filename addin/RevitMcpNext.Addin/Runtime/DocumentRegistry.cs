@@ -115,6 +115,16 @@ namespace RevitMcpNext.Addin
         private UIControlledApplication _attachedTo;
         private Application _worksharingSource;
 
+        /// <summary>True while queued MCP work runs on the UI thread: a doc arriving then was opened by MCP, not by the user.</summary>
+        internal static volatile bool McpExecuting;
+
+        /// <summary>Whether the doc was opened or created while MCP work ran (UI thread). Docs the user opened are their work.</summary>
+        public bool OpenedByMcp(Document document)
+        {
+            if (document == null) return false;
+            lock (_gate) return EnsureStateUnsafe(document).OpenedByMcp;
+        }
+
         public DocumentRegistry(InstanceIdentity identity)
         {
             _identity = identity ?? throw new ArgumentNullException(nameof(identity));
@@ -908,6 +918,7 @@ namespace RevitMcpNext.Addin
                 lock (_gate)
                 {
                     DocState state = EnsureStateUnsafe(document);
+                    if (McpExecuting) state.OpenedByMcp = true;
                     RefreshIdentityUnsafe(state, document);
                     RefreshFlagsUnsafe(state, document);
                     RefreshLevelsUnsafe(state, document);
@@ -1686,6 +1697,7 @@ namespace RevitMcpNext.Addin
             public bool ReadOnly;
             public bool Modified;
             public bool Closing;
+            public bool OpenedByMcp;
             public long Generation;
             public readonly Dictionary<long, long> Stamps = new Dictionary<long, long>();
             public readonly Dictionary<long, long> Overlay = new Dictionary<long, long>();

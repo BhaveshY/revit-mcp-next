@@ -1152,7 +1152,7 @@ Ops (`op`):
   A solid (or void with solid:false) extrusion of the closed profile on a horizontal plane at offset, extruded up by height. material is assigned to solids.
   e.g. `edit_family {"op":"add_extrusion","doc":"#3","rect":[-400,-300,800,600],"height":750}`
 - `edit_family.load_into`: (none); into, overwrite [NOT APPLIED if several docs; not in change_set; family doc]
-  Defaults to the session's project pin only; other projects must be named in into (#n or exact title, same Revit). More than one doc returns NOT APPLIED. overwrite (default false) replaces the projects' type parameter values with the family's.
+  Defaults to the session's project pin only; other projects or a host family must be named in into (#n or exact title, same Revit). More than one doc returns NOT APPLIED. overwrite (default false) replaces the projects' type parameter values with the family's.
   e.g. `edit_family {"op":"load_into","doc":"#3"}`
 - `edit_family.save`: (none) [not in change_set; family doc]
   rfa to its file. A family opened from a project has no file yet: use save_as.
