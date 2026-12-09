@@ -53,7 +53,7 @@ run anyway: it is memory-hungry with both years running.
 | Session and reads | S01 bootstrap, S20 reads, S21 German UI with English names, S89 clashes |
 | Model and modify | S30 architecture, S31 MEP and structure, S32 blast radius and confirm, S40 modify |
 | Views, sheets, annotation | S50 views, S55 sheets, S60 annotate, S65 schedules |
-| Families, documents, files | S70 family, S75 documents, S78 worksharing, S80 links, S85 export, S88 purge, S96 jobs, S97 model delivery |
+| Families, documents, files | S70 family, S75 documents, S76 doc titles like numbers and user docs, S78 worksharing, S80 links, S85 export, S88 purge, S96 jobs, S97 model delivery |
 | Window, capture, control | S90 ui and dialog press policy, S92 capture, S35 change_set, S36 undo, S95 run_csharp, S99 in-process bridge |
 | In Revit, from the offline checks | W3R units round trip, W4R every help example through the add-in's validation |
 | Reliability | R1 targeting, R3 two Revit years, R4 kill and relaunch, R5 busy UI, R6 idle, R7 dialogs, R8 broker crash, R9 auth, R10 registry junk, R11 protocol eras, R12 edit mode, R13 write ledger |

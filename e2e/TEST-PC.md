@@ -201,6 +201,8 @@ Items marked *manual* need a look at the screen or a second run.
       upgrades without a dialog.
 - [ ] S75 V26: closing the active doc runs as two job steps; V10: closing a non-active family doc with open views;
       V4: activate an already open file; BasePoint parameters writable (true_north 10).
+- [ ] S76: a family doc opened in an Idling handler (test.open_doc) is not marked as opened by MCP; LoadFamily into a
+      background family doc; a family titled "03" wins over doc #3.
 - [ ] S78 V19: BasicFileInfo central detection; the opened doc is a local, its path differs from the central and the
       central's mtime is unchanged before sync; V15 borrow/NotOwned previews; SetActiveWorksetId and RenameWorkset in
       a transaction; V11: sync and reload_latest clear the undo history and `undo` then refuses cleanly (no
