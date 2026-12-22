@@ -19,7 +19,7 @@ namespace RevitMcpNext.Addin
         public string Build { get; set; } = string.Empty;
         /// <summary>Three-letter Revit UI language (ENU, DEU, ...).</summary>
         public string Language { get; set; } = string.Empty;
-        /// <summary>Product version without the build metadata, e.g. 0.4.0.</summary>
+        /// <summary>Product version without the build metadata.</summary>
         public string AddinVersion { get; set; } = string.Empty;
         /// <summary>Short git sha the payload was built from (from AssemblyInformationalVersion).</summary>
         public string GitSha { get; set; } = string.Empty;

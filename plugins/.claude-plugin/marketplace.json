@@ -9,7 +9,7 @@
       "name": "revit-mcp-next",
       "source": "./claude/revit-mcp-next",
       "description": "Skills for driving Autodesk Revit 2024/2027 through the revit MCP server.",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "author": {
         "name": "BhaveshY"
       },

@@ -10,6 +10,18 @@ small models, and an exact `fix:` line on every error. Two parts work together:
 
 Both live in one folder per Windows user, the *home*: `%USERPROFILE%\.revit-mcp-next`.
 
+## Update an existing installation
+
+The current source on `main` is **0.5.0**. It adds [project rules, ribbon checks and interactive results](#save-checks-and-review-results)
+and improves parameter searches, preview freshness and connection diagnostics.
+
+1. Use a matching installer ZIP or [build it from this checkout](#build-from-source). The old `v0.2.0` prerelease
+   predates these changes. GitHub's **Download ZIP** contains source code only.
+2. Close Revit and your AI clients. Extract the new package into an empty folder and run `install.cmd`
+   with the same home and client options as before. This updates the broker and add-in together and keeps your settings.
+3. Reopen Revit and your client. Ask for `status` with `detail: "full"` to verify the broker and add-in versions.
+   If two Revit integrations appear, follow the [conflicting plugin instructions](docs/clients.md).
+
 ## Install on a new PC (release zip, one command)
 
 You need Windows 10/11 x64 and Revit 2024 and/or 2027. Node, .NET and build tools are not needed: the zip contains them.

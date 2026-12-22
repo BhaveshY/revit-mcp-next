@@ -27,7 +27,7 @@ import time
 
 MCP_PROTOCOL_VERSION = "2025-11-25"
 CLIENT_NAME = "revit-mcp-next-python"
-CLIENT_VERSION = "0.4.0"
+CLIENT_VERSION = "0.5.0"
 
 
 class RevitMcpError(RuntimeError):

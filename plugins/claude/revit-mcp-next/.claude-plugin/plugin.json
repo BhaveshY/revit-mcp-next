@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "revit-mcp-next",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Skills for driving Autodesk Revit 2024/2027 through the revit MCP server. The server is registered once per user by the revit-mcp-next installer (claude mcp add-json revit -s user), so this plugin ships skills only.",
   "homepage": "https://github.com/BhaveshY/revit-mcp-next",
   "repository": "https://github.com/BhaveshY/revit-mcp-next",

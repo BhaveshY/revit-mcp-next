@@ -1,6 +1,6 @@
 {
   "name": "revit-mcp-next",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Skills for driving Autodesk Revit 2024/2027 through the revit MCP server. The server itself is registered by the revit-mcp-next installer as [mcp_servers.revit], so this plugin ships skills only.",
   "author": {
     "name": "BhaveshY",

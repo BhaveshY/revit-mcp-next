@@ -52,6 +52,7 @@ try {
             Invoke-Checked "build-addin $year" { powershell.exe @buildArgs }
         }
     }
+    Invoke-Checked "release validation" { npm run validate:release }
 } finally { Pop-Location }
 
 $artifacts = Join-Path $repo "artifacts"
@@ -70,6 +71,17 @@ if ($nodeVersion -notmatch '^v(\d+)\.' -or [int] $Matches[1] -lt 24) { throw "$N
 
 $buildInfo = Get-Content -LiteralPath (Join-Path $artifacts "broker\build-info.json") -Raw | ConvertFrom-Json
 $version = [string] $buildInfo.version
+if ($version -ne (Get-Content -LiteralPath (Join-Path $repo "package.json") -Raw | ConvertFrom-Json).version) {
+    throw "Broker version $version differs from package.json. Rebuild without -SkipBuild."
+}
+foreach ($year in $years) {
+    $dll = Join-Path $artifacts "addin\$year\RevitMcpNext.Addin.dll"
+    $product = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($dll).ProductVersion
+    if (($product -split '\+')[0] -ne $version -or
+        ($buildInfo.gitSha -match '^([a-f0-9]{7})' -and $product -ne "$version+$($Matches[1])")) {
+        throw "Revit $year add-in $product differs from broker $version ($($buildInfo.gitSha)). Rebuild without -SkipBuild."
+    }
+}
 $name = "revit-mcp-next-$version-win-x64"
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $artifacts "release" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null

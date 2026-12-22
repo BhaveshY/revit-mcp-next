@@ -13,7 +13,7 @@
     <ImplicitUsings>false</ImplicitUsings>
     <AssemblyName>RevitMcpNext.Loader</AssemblyName>
     <RootNamespace>RevitMcpNext.Loader</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <!-- Bump LoaderVersion only when the loader code changes; it names the install folder (loader\v<LoaderVersion>). -->
     <LoaderVersion>1</LoaderVersion>
     <Deterministic>true</Deterministic>

@@ -38,6 +38,27 @@ const sha = (path) => createHash("sha256").update(readFileSync(path, "utf8").rep
 const version = readJson(join(repo, "package.json"))?.version;
 const plugins = join(repo, "plugins");
 
+// One installer ships all of these components. Catch stale workspace or payload versions before packaging.
+const locked = readJson(join(repo, "package-lock.json"));
+function checkVersion(source, actual, expected = version) {
+  if (!actual || actual !== expected) fail(source + ": version " + actual + " != " + expected);
+}
+checkVersion("package-lock.json", locked?.version);
+for (const workspace of ["", "broker", "contracts"]) {
+  if (workspace) checkVersion(workspace, readJson(join(repo, workspace, "package.json"))?.version);
+  checkVersion("package-lock.json " + (workspace || "root"), locked?.packages?.[workspace]?.version);
+}
+const read = (file) => readFileSync(join(repo, file), "utf8");
+for (const part of ["Addin", "Loader", "Scripting"]) {
+  const project = "RevitMcpNext." + part;
+  const xml = read("addin/" + project + "/" + project + ".csproj");
+  checkVersion(project, /<(?:McpVersion|Version)>([^<]+)</.exec(xml)?.[1]);
+}
+const assembly = read("addin/RevitMcpNext.Addin/Properties/AssemblyInfo.cs");
+checkVersion("AssemblyVersion", /AssemblyVersion\("([^"]+)"/.exec(assembly)?.[1], version + ".0");
+checkVersion("AssemblyFileVersion", /AssemblyFileVersion\("([^"]+)"/.exec(assembly)?.[1], version + ".0");
+checkVersion("Python client", /^CLIENT_VERSION = "([^"]+)"/m.exec(read("integrations/python/revit_mcp_next_client.py"))?.[1]);
+
 // Marketplaces.
 const codexMarket = readJson(join(plugins, ".agents", "plugins", "marketplace.json"));
 const claudeMarket = readJson(join(plugins, ".claude-plugin", "marketplace.json"));

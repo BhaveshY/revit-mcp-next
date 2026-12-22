@@ -15,7 +15,7 @@
     <ImplicitUsings>false</ImplicitUsings>
     <AssemblyName>RevitMcpNext.Scripting</AssemblyName>
     <RootNamespace>RevitMcpNext.Scripting</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Product>Revit MCP Next</Product>
     <AssemblyTitle>Revit MCP Next Scripting (Roslyn)</AssemblyTitle>
     <Company>BhaveshY</Company>

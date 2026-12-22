@@ -67,7 +67,7 @@ There are no unit tests and no test doubles; everything is verified end to end (
 
 Before every push to `main`:
 
-1. `npm run build`, `npm run typecheck`, `npm run gen:catalog -- --check`, `node scripts/gen-tool-docs.mjs --check`.
+1. `npm run build`, `npm run typecheck`, `npm run validate:release` (versions, plugins, catalog, spec and generated docs).
 2. `node e2e/run.mjs --profile surface` (no Revit; a build lint, never a substitute for Revit runs).
 3. Your scenarios against real Revit 2024:
    `node e2e/run.mjs --home "$env:USERPROFILE\.revit-mcp-next-dev-<name>" --years 2024 --launch --only <IDs>`.

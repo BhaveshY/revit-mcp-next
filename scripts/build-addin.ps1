@@ -13,7 +13,7 @@ param(
 #   artifacts\addin\<year>\              payload (RevitMcpNext.Addin.dll + dependencies; scripting\ when built)
 #   artifacts\loader\<year>\             RevitMcpNext.Loader.dll (the manifest target, installed separately)
 # The tool catalog (artifacts\catalog\catalog.json) is regenerated first when node and the gen:catalog script exist, and
-# is embedded into the add-in. AssemblyInformationalVersion becomes 0.4.0+<short git sha>.
+# is embedded into the add-in. AssemblyInformationalVersion becomes <version>+<short git sha>.
 
 $ErrorActionPreference = "Stop"
 
@@ -119,7 +119,8 @@ if (-not $SkipCatalog) {
     }
 }
 
-# 2. Version stamp: 0.4.0+<short git sha>.
+# 2. Read the product version used by the add-in's McpWriteVersionInfo target.
+$productVersion = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.McpVersion
 if ([string]::IsNullOrWhiteSpace($SourceRevisionId)) {
     $git = Get-Command git -ErrorAction SilentlyContinue
     if ($git) {
@@ -142,7 +143,7 @@ foreach ($apiAssembly in @("RevitAPI.dll", "RevitAPIUI.dll")) {
     }
 }
 
-Write-Host "[revit-mcp-next addin] Building Revit $RevitYear ($targetFramework, 0.4.0+$SourceRevisionId) -> $yearOutput"
+Write-Host "[revit-mcp-next addin] Building Revit $RevitYear ($targetFramework, $productVersion+$SourceRevisionId) -> $yearOutput"
 
 if ($RevitYear -eq 2027) {
     Assert-Revit2027ReferenceConflictPolicy $DotnetPath $project $RevitApiPath $targetFramework
