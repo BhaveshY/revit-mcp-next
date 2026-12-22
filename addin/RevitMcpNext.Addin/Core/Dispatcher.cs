@@ -158,6 +158,16 @@ namespace RevitMcpNext.Addin
             // 5. document resolution per scope
             ResolveDocument(ctx, meta);
 
+            // Result actions are bound to one exact open model. Check again on the API thread
+            // after queueing, before any transaction, including for previously previewed edits.
+            if (ctx.Args.Has("_card_generation"))
+            {
+                if (ctx.Doc == null || ctx.Request.Doc?.Rid != ctx.Rid || ctx.Registry.GetKey(ctx.Doc) != ctx.Request.Doc?.Key ||
+                    ctx.Generation != ctx.Args.LongOpt("_card_generation") || !ctx.DocIsActive)
+                    throw OpException.InvalidArgs("card", "the active model changed. Refresh the results first");
+                ctx.Args.Raw.Remove("_card_generation");
+            }
+
             // 6. UI-active document
             if (meta.Ui && ctx.Doc != null && !ctx.DocIsActive)
             {

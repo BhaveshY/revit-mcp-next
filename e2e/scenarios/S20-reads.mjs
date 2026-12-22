@@ -108,6 +108,11 @@ export default {
       t.assertEq(long.json.total, 2, "where Length >= 10000 (mm)");
       const marked = await t.call("find_elements", { category: "Walls", where: "Comments empty", count_only: true });
       t.assertEq(marked.json.total, 4, "empty comments");
+      const filtered = await t.call("find_elements", {
+        category: ["Walls"], where: ["E2E absent A empty", "E2E absent B empty", "Length in (8000|12000)"], group_by: "E2E absent C",
+      });
+      t.assertEq(filtered.json.total, 4, "missing parameters stay empty alongside a managed length filter");
+      t.assertEq(filtered.json.groups.rows[0][1], 4, "missing grouping parameter keeps all matching walls");
       return r.json.handle;
     });
 

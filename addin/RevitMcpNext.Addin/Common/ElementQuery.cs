@@ -41,6 +41,8 @@ namespace RevitMcpNext.Addin
 
         private readonly List<ElementFilter> _native = new List<ElementFilter>();
         private readonly List<Func<Element, bool>> _post = new List<Func<Element, bool>>();
+        private ParamValues.QueryLookup _parameters;
+        internal ParamValues.QueryLookup Parameters => _parameters ??= new ParamValues.QueryLookup();
         private readonly List<string> _description = new List<string>();
         private List<ElementId> _ids;
         private View _view;
@@ -415,7 +417,7 @@ namespace RevitMcpNext.Addin
                 _native.Add(native);
                 return;
             }
-            _post.Add(element => Evaluate(element, rule));
+            _post.Add(element => Evaluate(element, rule, Parameters));
         }
 
         /// <summary>
@@ -603,17 +605,18 @@ namespace RevitMcpNext.Addin
         }
 
         /// <summary>Managed evaluation of a where rule (instance parameter first, then type parameter).</summary>
-        public static bool Evaluate(Element element, WhereRule rule)
+        public static bool Evaluate(Element element, WhereRule rule, ParamValues.QueryLookup lookup = null)
         {
             if (rule.Op == "in")
             {
                 foreach (string item in InValues(rule.Value))
                 {
-                    if (Evaluate(element, new WhereRule { Param = rule.Param, Op = "=", Value = item, Text = rule.Text })) return true;
+                    if (Evaluate(element, new WhereRule { Param = rule.Param, Op = "=", Value = item, Text = rule.Text }, lookup)) return true;
                 }
                 return false;
             }
-            Parameter parameter = ParamValues.Resolve(element, rule.Param) ?? ParamValues.Resolve(Rows.TypeOf(element), rule.Param);
+            Parameter parameter = lookup != null ? lookup.Get(element, rule.Param)
+                : ParamValues.Resolve(element, rule.Param) ?? ParamValues.Resolve(Rows.TypeOf(element), rule.Param);
             if (parameter == null)
             {
                 object special = SpecialValue(element, rule.Param);

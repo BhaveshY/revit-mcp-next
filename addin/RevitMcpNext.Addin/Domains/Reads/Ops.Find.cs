@@ -64,7 +64,7 @@ namespace RevitMcpNext.Addin
 
             var ids = new List<long>();
             var groups = string.IsNullOrWhiteSpace(groupBy) ? null : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            Func<Element, string> groupKey = groups == null ? null : GroupKey(groupBy, query.Doc);
+            Func<Element, string> groupKey = groups == null ? null : GroupKey(groupBy, query.Doc, query.Parameters);
             int total = 0;
             if (scoped && groups == null && !query.HasPostFilter)
             {
@@ -202,7 +202,7 @@ namespace RevitMcpNext.Addin
         }
 
         /// <summary>Group key per element: category, type, family, level, workset, or any parameter's display value.</summary>
-        internal static Func<Element, string> GroupKey(string groupBy, Document doc)
+        internal static Func<Element, string> GroupKey(string groupBy, Document doc, ParamValues.QueryLookup lookup = null)
         {
             switch ((groupBy ?? string.Empty).Trim().ToLowerInvariant())
             {
@@ -220,7 +220,8 @@ namespace RevitMcpNext.Addin
                 default:
                     return e =>
                     {
-                        Parameter parameter = ParamValues.Resolve(e, groupBy) ?? ParamValues.Resolve(Rows.TypeOf(e), groupBy);
+                        Parameter parameter = lookup != null ? lookup.Get(e, groupBy)
+                            : ParamValues.Resolve(e, groupBy) ?? ParamValues.Resolve(Rows.TypeOf(e), groupBy);
                         if (parameter == null || !parameter.HasValue) return null;
                         if (parameter.StorageType == StorageType.ElementId)
                         {

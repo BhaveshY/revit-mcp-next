@@ -49,6 +49,16 @@ export default {
 
     const local = join(t.yearDir, "W_local.rvt");
     const centralBefore = mtime(central);
+    await t.step("closing a local copy retires its capture cache", async () => {
+      const other = join(t.yearDir, "W_closed.rvt");
+      await t.call("manage_document", { op: "open", path: central, local: other, worksets: "none", activate: true }, { timeoutMs: 180_000 });
+      t.setTargetPath(other);
+      const first = await t.call("capture", { size: "small" });
+      t.assertEq(first.images.length, 1, "captured the first local");
+      await t.call("manage_document", { op: "activate", doc: "Scratch78" });
+      t.setTargetPath(join(t.yearDir, "Scratch78.rvt"));
+      await t.call("manage_document", { op: "close", doc: "W_closed" });
+    });
     await t.step("opening the central with central:true needs confirm (not applied)", async () => {
       const r = await t.call("manage_document", { op: "open", path: central, central: true });
       t.assertEq(r.status, "not_applied", "central_open");
@@ -56,7 +66,7 @@ export default {
     });
 
     await t.step("open the central creates a local copy and opens it", async () => {
-      const r = await t.call("manage_document", { op: "open", path: central, local }, { timeoutMs: 180_000 });
+      const r = await t.call("manage_document", { op: "open", path: central, local, worksets: "all", activate: true }, { timeoutMs: 180_000 });
       t.assertEq(r.status, "ok", "open central");
       t.assert(r.json?.is_local === true && r.json?.created_local === true, `local created: ${r.jsonText}`);
       t.assert(existsSync(local), "local file exists");
@@ -64,6 +74,10 @@ export default {
       t.assert(r.notices.some((n) => n.startsWith("LOCAL_COPY")), "LOCAL_COPY notice");
       t.assert(r.notices.some((n) => n.startsWith("TARGET_NOW")), "re-pinned");
       t.setTargetPath(local);
+      const first = await t.call("capture", { size: "small" });
+      t.assert(!first.json.cached, "new local with open worksets must render afresh");
+      const repeat = await t.call("capture", { size: "small" });
+      t.assertEq(repeat.json.cached, true, "same open local still hits the cache");
       t.assertEq(mtime(central), centralBefore, "the central file is unchanged by opening");
     });
 

@@ -17,7 +17,64 @@ namespace RevitMcpNext.Addin
     internal static class ParamValues
     {
         /// <summary>The parameter for <paramref name="key"/>, or null.</summary>
-        public static Parameter Resolve(Element element, string key)
+        public static Parameter Resolve(Element element, string key) => Resolve(element, key, null);
+
+        // A single query walks one document. Keep the localized fallback index for just the
+        // current element, and share type lookups (including misses) across its instances.
+        internal sealed class QueryLookup
+        {
+            private Element _current;
+            private Dictionary<string, Parameter> _names;
+            private ElementType _type;
+            private bool _typeLoaded;
+            private readonly Dictionary<(long, string), Parameter> _byType = new Dictionary<(long, string), Parameter>();
+            private readonly Dictionary<string, BuiltInParameter?> _tokens = new Dictionary<string, BuiltInParameter?>();
+
+            public Parameter Get(Element element, string key)
+            {
+                if (!ReferenceEquals(_current, element))
+                {
+                    _current = element;
+                    _names = null;
+                    _typeLoaded = false;
+                }
+                Parameter parameter = Resolve(element, key, this);
+                if (parameter != null) return parameter;
+                if (!_typeLoaded)
+                {
+                    _type = Rows.TypeOf(element);
+                    _typeLoaded = true;
+                }
+                if (_type == null) return null;
+                var index = (_type.Id.Value, key);
+                if (!_byType.TryGetValue(index, out parameter))
+                    _byType[index] = parameter = Resolve(_type, key);
+                return parameter;
+            }
+
+            internal Parameter Fallback(Element element, string text)
+            {
+                if (_names == null)
+                {
+                    var names = new Dictionary<string, Parameter>(StringComparer.OrdinalIgnoreCase);
+                    foreach (Parameter p in element.Parameters)
+                    {
+                        string name = p?.Definition?.Name;
+                        if (name != null && !names.ContainsKey(name)) names.Add(name, p);
+                    }
+                    _names = names;
+                }
+                if (_names.TryGetValue(text, out Parameter parameter)) return parameter;
+                if (!_tokens.TryGetValue(text, out BuiltInParameter? token))
+                    _tokens[text] = token = ParseToken(text);
+                return token.HasValue ? SafeGet(element, token.Value) : null;
+            }
+        }
+
+        private static BuiltInParameter? ParseToken(string text) =>
+            Enum.TryParse(text, true, out BuiltInParameter token) && Enum.IsDefined(typeof(BuiltInParameter), token) ? token : (BuiltInParameter?)null;
+
+        private static Parameter Resolve(Element element, string key, QueryLookup lookup)
         {
             if (element == null || string.IsNullOrWhiteSpace(key)) return null;
             string text = key.Trim();
@@ -25,7 +82,7 @@ namespace RevitMcpNext.Addin
             int bracket = text.LastIndexOf(" [", StringComparison.Ordinal);
             if (bracket > 0 && text.EndsWith("]", StringComparison.Ordinal))
             {
-                Parameter qualified = Resolve(element, text.Substring(bracket + 2, text.Length - bracket - 3));
+                Parameter qualified = Resolve(element, text.Substring(bracket + 2, text.Length - bracket - 3), lookup);
                 if (qualified != null) return qualified;
                 text = text.Substring(0, bracket).Trim();
             }
@@ -59,17 +116,15 @@ namespace RevitMcpNext.Addin
             Parameter localized = null;
             try { localized = element.LookupParameter(text); } catch { }
             if (localized != null) return localized;
+            if (lookup != null) return lookup.Fallback(element, text);
 
             foreach (Parameter parameter in element.Parameters)
             {
                 if (parameter?.Definition != null && string.Equals(parameter.Definition.Name, text, StringComparison.OrdinalIgnoreCase)) return parameter;
             }
 
-            if (Enum.TryParse(text, true, out BuiltInParameter token) && Enum.IsDefined(typeof(BuiltInParameter), token))
-            {
-                return SafeGet(element, token);
-            }
-            return null;
+            BuiltInParameter? token = ParseToken(text);
+            return token.HasValue ? SafeGet(element, token.Value) : null;
         }
 
         /// <summary>Like <see cref="Resolve"/> but throws NOT_FOUND with the element's parameter names as candidates.</summary>

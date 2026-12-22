@@ -20,6 +20,8 @@ export default {
       t.assert(inst, "detail:full lists the instance");
       t.assertEq(String(inst.home).toLowerCase(), t.home.toLowerCase(), "the add-in uses the e2e home");
       t.assertEq(inst.compat, "ok", "protocol compatible");
+      t.assertEq(inst.auth?.fpMatch, true, "broker and add-in share the test token");
+      t.assert(!(r.json.problems ?? []).some(p => p.includes("AUTH_NOT_CONFIGURED")), "configured auth is healthy");
       return r;
     });
     t.log(`Revit ${t.year} build ${full.json.instances.find((i) => i.pid === pid)?.build ?? "?"}`);

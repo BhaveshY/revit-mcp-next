@@ -137,6 +137,15 @@ export class TargetResolver {
 
     if (world.usable.length === 0) return { ok: false, error: this.noRevit(world, req), notices };
 
+    // Immediately after open, the registration file may still list only the previous
+    // document. Refresh before explicit selectors can miss or fuzzy-match the wrong doc.
+    const opened = session.pin;
+    if (req.doc != null && opened && this.ownActivation.get(session)?.key === opened.key &&
+        !world.candidates.some(c => c.instanceId === opened.instanceId && c.rid === opened.rid) &&
+        world.usable.some(i => i.instanceId === opened.instanceId) && req.deadline.remaining() > 1_000) {
+      world = await this.world(session, req.deadline, true, req.instance);
+    }
+
     // ---------------------------------------------------------------- scope none
     if (req.scope === "none") {
       if (req.doc !== undefined && req.doc !== null && String(req.doc).trim() !== "") {

@@ -30,7 +30,7 @@ export const isOutcomeError = (e: unknown): e is OutcomeError => e instanceof Ou
 
 const WRITE_KINDS: ReadonlySet<Kind> = new Set(["write", "lifecycle", "code"]);
 /** Params the broker consumes; never sent to the add-in. */
-const BROKER_ONLY = ["doc", "preview", "confirm", "page"];
+const BROKER_ONLY = ["doc", "preview", "confirm", "page", "card"];
 /** Params that may carry r#/last selectors. */
 const SELECTOR_SCALARS = ["from", "with"];
 const SELECTOR_ARRAYS = ["ids", "a", "b", "highlight", "expect_ids", "between"];
@@ -297,6 +297,7 @@ export class ToolContextImpl implements ToolContext {
   readonly notices: string[] = [];
   readonly warnings: string[] = [];
   resolvedCache: ResolvedDoc | null = null;
+  resultDoc?: BridgeResponse["doc"];
   private resolving: Promise<ResolvedDoc | null> | null = null;
   lastInstanceId?: string;
   lastRequestId?: string;
@@ -496,6 +497,18 @@ export class ToolContextImpl implements ToolContext {
     const kind = o.kind ?? meta.kind;
     const baseArgs = (args ?? this.args) as Record<string, unknown>;
     const sendArgs = await this.expandArgs(baseArgs, doc);
+    if (baseArgs.card !== undefined) {
+      const card = this.session.cards.get(String(baseArgs.card));
+      const ids = sendArgs.ids;
+      const edit = callKey === "set_parameters";
+      if (!card || card.instanceId !== doc.instanceId || card.key !== doc.key || card.rid !== doc.rid ||
+          (!edit && callKey !== "ui.select") || !Array.isArray(ids) || ids.length !== 1 || !card.ids.includes(String(ids[0])) ||
+          sendArgs.filter || sendArgs.from || sendArgs.rows || sendArgs.on === "type" ||
+          (edit && (!sendArgs.values || Object.keys(sendArgs.values).length !== 1 || (!this.confirmPlan && this.args.preview !== true)))) {
+        throw new OutcomeError(this.fail("INVALID_ARGS", "Use a current result, one displayed element and preview edits before applying.", { param: "card", reason: "expired or mismatched result" }));
+      }
+      sendArgs._card_generation = card.generation;
+    }
     let mode: "apply" | "preview" | undefined;
     if (WRITE_KINDS.has(kind)) {
       if (o.mode) mode = o.mode;
@@ -535,7 +548,7 @@ export class ToolContextImpl implements ToolContext {
     const coalesceKey = kind === "read" && !o.asJob ? `${inst.instanceId}|${callKey}|${canonicalJson(sendArgs)}|${doc.rid}|${o.wantIds ? 1 : 0}` : undefined;
     let sent = await channel.send(request, { deadline, session: channelSession, job: meta.job, progress: (m, d, t) => this.progress(m, d, t), coalesceKey });
     // TARGET_STALE: refresh the snapshot, re-resolve once and retry (D2 §9.1).
-    if (!sent.response.ok && sent.response.code === "TARGET_STALE" && o.doc === undefined && deadline.remaining() > 3_000) {
+    if (!sent.response.ok && sent.response.code === "TARGET_STALE" && baseArgs.card === undefined && o.doc === undefined && deadline.remaining() > 3_000) {
       this.services.registry.invalidate();
       this.resetResolve();
       const again = await this.resolveDoc();
@@ -596,6 +609,7 @@ export class ToolContextImpl implements ToolContext {
       }
     }
 
+    this.resultDoc = result.doc;
     // Late results.
     if (sent.late) {
       if (WRITE_KINDS.has(kind)) {

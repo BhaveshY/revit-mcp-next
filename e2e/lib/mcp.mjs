@@ -17,7 +17,7 @@ export const MODERN = "2026-07-28";
 /**
  * Connect a client session to a fresh broker process.
  * @param {{ home: string, broker?: string, era?: "2025-06-18"|"2025-11-25"|"modern", env?: Record<string,string|undefined>,
- *           clientName?: string, clientVersion?: string, elicitation?: boolean, cwd?: string, timeoutMs?: number }} o
+ *           clientName?: string, clientVersion?: string, elicitation?: boolean, apps?: boolean, cwd?: string, timeoutMs?: number }} o
  */
 export async function connectBroker(o) {
   const era = o.era ?? "2025-06-18";
@@ -30,7 +30,10 @@ export async function connectBroker(o) {
     stderr += chunk.toString();
     if (stderr.length > 200_000) stderr = stderr.slice(-100_000);
   });
-  const options = { capabilities: o.elicitation ? { elicitation: {} } : {} };
+  const options = { capabilities: {
+    ...(o.elicitation ? { elicitation: {} } : {}),
+    ...(o.apps ? { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } : {}),
+  } };
   if (era === "modern") options.versionNegotiation = { mode: { pin: MODERN } };
   else options.supportedProtocolVersions = [era];
   const client = new Client({ name: o.clientName ?? (era === "2025-11-25" ? "claude-code" : "codex-mcp-client"), version: o.clientVersion ?? "0.153.4" }, options);

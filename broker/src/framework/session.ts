@@ -2,6 +2,7 @@
 // short-id maps (r# p# c# w# j# m#), confirm tokens, last write per doc, TARGET_CHANGED acks, once-only notices,
 // the set_target barrier and the read-after-write barrier. Nothing here touches Revit. Frozen in wave 2.
 
+import { randomUUID } from "node:crypto";
 import type { DocKind, ExecutingItem } from "@revit-mcp-next/contracts/protocol";
 import { ConfirmTokenStore } from "./confirm.js";
 
@@ -195,6 +196,7 @@ export class Session {
   private docCounter = 0;
   private readonly docNumbersByKey = new Map<string, number>();
 
+  readonly cards = new ShortIdMap<{ instanceId: string; key: string; rid: number; generation: number; ids: string[] }>(randomUUID() + "-", 10 * 60_000, 32);
   readonly handles = new ShortIdMap<HandleEntry>("r", 60 * 60_000, 64);
   readonly pages = new ShortIdMap<PageEntry>("p", 30 * 60_000, 128);
   readonly captures = new ShortIdMap<CaptureEntry>("c", 0, 200);

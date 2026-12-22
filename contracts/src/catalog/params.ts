@@ -82,6 +82,7 @@ export const VIEW_KIND_SYN: Record<string, string> = {
 // ---------------------------------------------------------------------------------------------
 
 export const P = {
+  card: S("Result card token. Use only from the interactive viewer."),
   doc: S("Doc title, path or # from status. Default: pinned target."),
   preview: B("true = dry run: returns the plan and a confirm token, changes nothing."),
   confirm: S("Token from a NOT APPLIED or preview result; applies exactly that plan."),

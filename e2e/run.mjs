@@ -78,7 +78,7 @@ function parseArgs(argv) {
       case "--keep-revit": flags.keepRevit = true; break;
       case "--restart": flags.restart = true; break;
       case "--build": flags.build = true; break;
-      case "--broker": flags.broker = next(); break;
+      case "--broker": flags.broker = resolve(next()); break;
       case "--json": flags.json = next(); break;
       case "--language": flags.language = next().trim().toUpperCase(); break;
       case "--artifacts": flags.artifacts = resolve(next()); break;
@@ -256,9 +256,9 @@ async function main() {
   const ensureRevit = async (year) => {
     if (revits.has(year)) {
       const known = revits.get(year);
-      if (processAlive(known.pid) || !flags.launch) return known;
+      if (processAlive(known.pid)) return known;
       // The harness Revit is gone (crash, or a reliability scenario that did not relaunch it): start a fresh one.
-      log(`Revit ${year} (pid ${known.pid}) is gone; launching a fresh one`);
+      log(`Revit ${year} (pid ${known.pid}) is gone`);
       if (known.slot) releaseSlot(known.slot);
       revits.delete(year);
     }
@@ -383,7 +383,7 @@ async function main() {
         };
         scenarioCtx = t;
         if (year) {
-          session = await connectBroker({ home, broker });
+          session = await connectBroker({ home, broker, apps: scenario.apps });
           t.session = session;
           let targetPath = null;
           t.setTargetPath = (p) => (targetPath = p);
@@ -414,11 +414,15 @@ async function main() {
           ? revitCrashSince(year, started) ?? { module: null, address: null, dump: "no minidump" }
           : null;
         if (crash) {
-          retry = true;
+          // An attach-only run cannot start a replacement. Preserve the original
+          // failure instead of retrying against a dead PID and reporting NO_REVIT_RUNNING.
+          retry = !!flags.launch;
           summary.environment.crashes = summary.environment.crashes ?? [];
           summary.environment.crashes.push({ scenario: scenario.id, year, module: crash.module, address: crash.address, dump: crash.dump, error: error.message });
-          log(`ENV ${label}: Revit ${year} crashed in ${crash.module ?? "an unknown module"} at ${crash.address ?? "?"} (${crash.dump}); running the scenario again on a fresh Revit`);
-        } else {
+          log(`ENV ${label}: Revit ${year} crashed in ${crash.module ?? "an unknown module"} at ${crash.address ?? "?"} (${crash.dump})` +
+            (retry ? "; running the scenario again on a fresh Revit" : "; attach-only run, no automatic restart"));
+        }
+        if (!retry) {
           record.status = "fail";
           record.durationMs = Date.now() - started;
           record.error = error.message;

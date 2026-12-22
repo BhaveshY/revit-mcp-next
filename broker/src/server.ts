@@ -5,7 +5,8 @@
 
 import { acceptedContent, completable, fromJsonSchema, inputRequired, McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { advertisedSchema } from "@revit-mcp-next/contracts/catalog";
+import { resultCard, RESULT_HTML, RESULT_MIME } from "./resultCard.js";
+import { advertisedSchema, resultMeta, RESULT_URI } from "@revit-mcp-next/contracts/catalog";
 import { INSTRUCTIONS } from "@revit-mcp-next/contracts/catalog/instructions";
 import { TOPICS, WORKFLOW_NAMES, workflowTopic } from "@revit-mcp-next/contracts/catalog/topics";
 import { runTool, type PipelineDeps } from "./framework/context.js";
@@ -107,7 +108,7 @@ export function createServerFactory(services: BrokerServices) {
             }
           }
           const progress = progressSender(ctx);
-          const { outcome, detailFull } = await runTool(deps, session, spec.name, rawArgs, { signal: ctx?.mcpReq.signal, progress });
+          const { outcome, detailFull, ctx: call } = await runTool(deps, session, spec.name, rawArgs, { signal: ctx?.mcpReq.signal, progress });
           const token = outcome.status === "not_applied" && outcome.data && typeof outcome.data === "object" ? (outcome.data as Record<string, unknown>).confirm : undefined;
           if (!reentry && typeof token === "string" && services.settings.get().useElicitation && session.client.elicitation) {
             const text = renderText(outcome, { structured: false, detailFull: false });
@@ -121,7 +122,11 @@ export function createServerFactory(services: BrokerServices) {
               requestState: `confirm:${token}`,
             });
           }
-          return renderOutcome(outcome, { structured: services.structured, detailFull });
+          const result = renderOutcome(outcome, { structured: services.structured, detailFull });
+          // A text-only client gets the normal compact result, with no row copies or edit tokens.
+          const ui = server.server.getClientCapabilities()?.extensions?.["io.modelcontextprotocol/ui"] as { mimeTypes?: string[] } | undefined;
+          const meta = call && ui?.mimeTypes?.includes(RESULT_MIME) && resultCard(call, outcome);
+          return meta ? { ...result, _meta: meta } : result;
         } catch (error) {
           const requestId = ulid();
           services.log.error("handler_crash", { tool: spec.name, requestId, error });
@@ -143,11 +148,16 @@ export function createServerFactory(services: BrokerServices) {
           title: spec.title,
           description: spec.description,
           annotations: spec.annotations,
+          ...resultMeta(spec.name),
           inputSchema: fromJsonSchema(advertisedSchema(spec) as never, PERMISSIVE_VALIDATOR as never),
         },
         handler as never
       );
     }
+
+    server.registerResource("revit-results", RESULT_URI,
+      { title: "Revit results", mimeType: RESULT_MIME },
+      async () => ({ contents: [{ uri: RESULT_URI, mimeType: RESULT_MIME, text: RESULT_HTML }] }));
 
     // ---------------------------------------------------------------- prompts (§5.8)
     server.registerPrompt(

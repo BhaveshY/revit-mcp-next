@@ -700,9 +700,11 @@ namespace RevitMcpNext.Addin
 
         private static string CacheKey(RequestContext ctx, View source, List<Element> focus, CaptureOptions o)
         {
+            // Local copies can share a central key, view ids and generation but load different worksets.
+            if (ctx.Rid == 0) return null;
             string target = source != null ? "v" + source.Id.Value.ToString(CultureInfo.InvariantCulture)
                 : "f" + string.Join(",", focus.Select(e => e.Id.Value).OrderBy(v => v).Select(v => v.ToString(CultureInfo.InvariantCulture)));
-            return SafeKey(ctx, ctx.Doc) + "|" + target + "|" + ctx.Generation.ToString(CultureInfo.InvariantCulture) + "|" + o.Signature;
+            return ctx.Rid.ToString(CultureInfo.InvariantCulture) + "|" + SafeKey(ctx, ctx.Doc) + "|" + target + "|" + ctx.Generation.ToString(CultureInfo.InvariantCulture) + "|" + o.Signature;
         }
 
         private static string SafeKey(RequestContext ctx, Document doc)

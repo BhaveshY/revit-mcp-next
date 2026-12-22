@@ -224,8 +224,14 @@ export async function runDoctor(o: DoctorOptions): Promise<{ checks: Check[]; sp
     const log = loaderLogFile(home, year);
     if (existsSync(log)) {
       const age = Date.now() - statSync(log).mtimeMs;
-      const last = (readText(log) ?? "").trim().split(/\r?\n/).pop() ?? "";
-      if (age < 7 * 24 * 3600_000) c(`${prefix}.loader-log`, "warn", `loader log (${Math.round(age / 60000)} min ago): ${last.slice(0, 300)}`, "the loader failed to load the payload; rerun the installer");
+      if (age < 7 * 24 * 3600_000) {
+        // LoaderApplication writes UTC-prefixed records, including normal starts and stops.
+        // An exception can span several lines. Only the latest startup outcome matters.
+        const last = (readText(log) ?? "").split(/\r?\n/).reverse().find(line =>
+          /^\d{4}-\d\d-\d\dT\S+ (?:loader failed:|no payload installed for Revit |current\.json has no valid payloadId:|payload \S+ (?:is missing |\(.*\) OnStartup returned ))/i.test(line));
+        if (last && !/ OnStartup returned Succeeded\s*$/i.test(last))
+          c(`${prefix}.loader-log`, "warn", `loader log: ${last.slice(0, 300)}`, "the last payload startup did not succeed; check the loader log and installed payload");
+      }
     }
   }
   for (const inst of live) {

@@ -71,6 +71,8 @@ export default {
       t.assertEq(done.status, "ok", "close B-copy");
       const opened = await t.call("manage_document", { op: "open", path: join(t.yearDir, `${BC}.rvt`), activate: false }, { timeoutMs: 120_000 });
       t.assertEq(opened.status, "ok", "open in the background");
+      const levels = await t.call("list", { kind: "levels", doc: BC });
+      t.assertEq(levels.doc?.title.replace(/\.rvt$/i, ""), BC, "immediate title lookup after open");
       const again = await t.call("manage_document", { op: "open", path: join(t.yearDir, `${BC}.rvt`), activate: false });
       t.assert(again.notices.some((n) => n.startsWith("ALREADY_OPEN")), "already open notice");
       await t.call("set_target", { doc: "S75A" });

@@ -203,6 +203,11 @@ export function advertisedSchema(tool: ToolSpec): AdvertisedTool["inputSchema"] 
   return schema;
 }
 
+export const RESULT_URI = "ui://revit/results.html";
+export function resultMeta(name: string) {
+  return name === "find_elements" || name === "check_model" ? { _meta: { ui: { resourceUri: RESULT_URI } } } : {};
+}
+
 export function advertisedTool(tool: ToolSpec): AdvertisedTool {
   return {
     name: tool.name,
@@ -210,6 +215,7 @@ export function advertisedTool(tool: ToolSpec): AdvertisedTool {
     description: tool.description,
     inputSchema: advertisedSchema(tool),
     annotations: { ...tool.annotations },
+    ...resultMeta(tool.name),
   };
 }
 

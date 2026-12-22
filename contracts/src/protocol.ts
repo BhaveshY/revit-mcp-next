@@ -258,7 +258,7 @@ export interface ProtocolRange {
   max: string;
 }
 
-export type AuthState = "ok" | "unwritable" | "missing" | string;
+export type AuthState = "file" | "env" | "ok" | "unwritable" | "missing" | string;
 export type InstanceState = "starting" | "ready" | "stopping";
 
 export interface HelloData {

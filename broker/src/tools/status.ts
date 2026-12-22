@@ -6,8 +6,9 @@
 // Codex config findings, log file, transport counters, exits seen, in-flight and recovered writes), per-instance facts
 // (add-in build and catalog match, pipes, registration health, this broker's limiter/coalescing/fail-fast counters,
 // queue, pump, ui, native, listeners) and problems[].
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { catalogHash } from "@revit-mcp-next/contracts/catalog";
 import { BRIDGE_PROTOCOL_VERSION, type DocSnapshot, type HealthData, type HelloData } from "@revit-mcp-next/contracts/protocol";
 import type { InstanceInfo } from "../instances/InstanceRegistry.js";
@@ -191,6 +192,24 @@ async function handle(ctx: ToolContext): Promise<ToolOutcome> {
     docs: { cols: ["#", "title", "kind", "year", "flags"], rows },
   };
   if (target) data.target = { doc: `#${target.n}`, mode: preview.mode === "auto?" ? "auto (pinned on first use)" : preview.mode };
+  if (target?.key && target.kind === "project") {
+    // Match ProjectLibrary's stable key without waiting on the Revit UI thread.
+    const file = join(services.home, "config", "projects", createHash("sha256").update(target.key).digest("hex") + ".json");
+    try {
+      if (existsSync(file)) {
+        if (statSync(file).size > 65536) throw new Error("Oversized project library");
+        const library = JSON.parse(readFileSync(file, "utf8"));
+        if (library.tasks.length || library.rules.length) {
+          const contents = {
+            tasks: library.tasks.map((t: { name: string }) => t.name),
+            rules: library.rules,
+          };
+          data.project = full || Buffer.byteLength(JSON.stringify(contents)) <= 600 ? contents :
+            { tasks: library.tasks.length, rules: library.rules.length, more: 'ui {"op":"library"}' };
+        }
+      }
+    } catch { data.project = { error: "Project library unreadable. Check ui library before using saved tasks." }; }
+  }
   if (targetDoc?.activeView) data.view = targetDoc.activeView;
   if (targetDoc?.selection) data.selected = targetDoc.selection.count;
   if (targetDoc?.levels?.length) {
@@ -286,7 +305,8 @@ async function handle(ctx: ToolContext): Promise<ToolOutcome> {
       const authFp = services.auth.current().fp;
       if (v.hello && v.hello.authFp && authFp && v.hello.authFp !== authFp) problems.push(`Revit ${v.info.year}: auth token differs (AUTH_MISMATCH)`);
       if (v.state.startsWith("dialog")) problems.push(`Revit ${v.info.year}: ${v.state}; calls wait until it is answered (ui {"op":"dialogs"})`);
-      if (v.hello && v.hello.authState && v.hello.authState !== "ok") problems.push(`Revit ${v.info.year}: auth ${v.hello.authState} (AUTH_NOT_CONFIGURED); restart Revit or re-run the installer`);
+      const authState = v.hello?.authState;
+      if (authState && !["file", "env", "ok"].includes(authState)) problems.push(`Revit ${v.info.year}: auth ${authState} (AUTH_NOT_CONFIGURED); restart Revit or re-run the installer`);
       if (v.info.source === "derived" || v.info.source === "last-good") problems.push(`Revit ${v.info.year}: registration file unusable (${v.info.fileProblem ?? "unreadable"}); served from ${v.info.source === "derived" ? "the file name" : "the last good copy"}`);
     }
     const bundledNode = join(services.home, "runtime", "node.exe");

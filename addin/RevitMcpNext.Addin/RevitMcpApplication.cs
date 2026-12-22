@@ -113,6 +113,8 @@ namespace RevitMcpNext.Addin
                 _pipeHost.Start();
 
                 _registration = RuntimeInstanceRegistration.Start(home, identity, _registry);
+                try { ProjectRibbon.Install(application); }
+                catch (Exception ex) { DiagnosticsLogger.Error("ribbon", "Could not install saved tasks.", ex); }
 
                 DiagnosticsLogger.Info("startup", "Revit MCP Next " + identity.AddinVersion + "+" + identity.GitSha + " started as " + identity.InstanceId +
                     " (Revit " + identity.Year + " " + identity.Build + ", " + identity.Language + ") in " + home.Root + " [" + home.Source + "].",
@@ -167,6 +169,7 @@ namespace RevitMcpNext.Addin
                 if (_idlingHooked) SafeRun(() => application.Idling -= OnIdling);
                 if (_dialogsHooked) SafeRun(() => application.DialogBoxShowing -= OnDialogBoxShowing);
                 if (_failuresHooked) SafeRun(() => application.ControlledApplication.FailuresProcessing -= OnFailuresProcessing);
+                SafeRun(() => ProjectRibbon.Detach(application));
                 SafeRun(() => _registry?.Detach(application));
             }
             _idlingHooked = _dialogsHooked = _failuresHooked = false;

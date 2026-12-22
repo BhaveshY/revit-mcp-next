@@ -271,10 +271,10 @@ Call:
 
 ## check_model
 
-Model health: stats (counts by category/level), warnings (grouped, ids), readiness, purgeable (unused items), clashes (a vs b, links ok), design_qa (rooms, duplicates, untagged, sheet overflow). Default stats. (read-only)
+Model health: stats (counts by category/level), warnings (grouped, ids), readiness, purgeable (unused items), clashes (a vs b, links ok), design_qa (rooms, duplicates, untagged, sheet overflow), standards (saved rules). (read-only)
 
 Params:
-- `check` (string: stats|warnings|readiness|purgeable|clashes|design_qa): What to check. Default stats.
+- `check` (string: stats|warnings|readiness|purgeable|clashes|standards|design_qa): What to check. Default stats.
 - `a` (string[]): Clashes: categories or an r# handle.
 - `b` (string[]): Clashes: categories or an r# handle. Default = a.
 - `link` (string): Clashes: set b is inside this linked model.
@@ -306,6 +306,9 @@ Ops (`check`):
 - `check_model.clashes`: a; b, link, tolerance, detail, limit, page [may become job j#]
   Exact element pairs whose solids intersect: depth = penetration (mm), volume m3, point = centre of the overlap. a/b take categories or an r# handle; b defaults to a (each pair once). link= puts set b inside a linked model (its ids are link ids).
   e.g. `check_model {"check":"clashes","a":["Ducts"],"b":["Structural Framing"],"tolerance":10}`
+- `check_model.standards`: (none)
+  Audit the project's saved rules (ui save_rule). Returns counts and up to 20 offending elements per rule. Read-only.
+  e.g. `check_model {"check":"standards"}`
 - `check_model.design_qa`: (none); view [may become job j#]
   Four BIM QA checks: rooms (unplaced, not enclosed), duplicates (same type at the same spot, walls with the same ends), untagged doors/windows/rooms in the plan view, sheet_overflow (viewports > 5 mm outside the titleblock). Up to 20 samples each.
   e.g. `check_model {"check":"design_qa"}`
@@ -390,10 +393,15 @@ Call:
 
 ## ui
 
-Drive the Revit window without changing the model: select, zoom_to, temporary isolate/hide, reset, activate_view, activate_doc, list/close open views, list dialogs and press a dialog button. (writes; core profile)
+Select, zoom_to, isolate/hide, reset, activate views/docs, close views, dialogs/press. Project library: save_task runs checks and pins a ribbon button. save_rule remembers standards for check_model standards. (writes; core profile)
 
 Params:
 - `ids` (string[]): Element ids (numbers ok) or UniqueIds.
+- `card` (string): Result card token. Use only from the interactive viewer.
+- `name` (string): Project task or rule name, up to 40 characters.
+- `steps` (object[]): 1-4 reads: {check:'design_qa'|'standards'|'warnings'|'stats'|'readiness'} or {category:['Doors'],where:['Mark empty']}.
+- `rule` (object): {category:'Sheets',param:'Sheet Number',test:'prefix',value:'A-'}; test: required, prefix, suffix, contains, equals.
+- `replace` (boolean): Replace a saved entry with the same name.
 - `from` (string): Element set: r# handle from find_elements, 'selection', or 'last' (your last write).
 - `filter` (object): Select like find_elements: {category,level,type,family,view,where:["Mark = D1"]}.
 - `category` (string[]): Categories, e.g. ["Walls","Doors"] (a string is fine).
@@ -410,9 +418,24 @@ Params:
 - every op also takes: `confirm`
 
 Ops (`op`):
-- `ui.select`: ids|from|filter; mode, zoom [doc must be active in Revit]
+- `ui.select`: ids|from|filter; mode, zoom, card [doc must be active in Revit]
   Needs the target doc to be UI-active (NEEDS_ACTIVE_DOC otherwise); it never switches documents implicitly.
   e.g. `ui {"op":"select","from":"r3","zoom":true}`
+- `ui.library`: (none) [doc must be active in Revit]
+  Tasks and parameter rules saved locally for this active project. Save the project first.
+  e.g. `ui {"op":"library"}`
+- `ui.save_task`: name, steps; replace [doc must be active in Revit]
+  Run each read first. Save only on success, up to four buttons per project in Add-Ins. Searches can specify category, where and level. No model changes.
+  e.g. `ui {"op":"save_task","name":"Plan review","steps":[{"check":"design_qa"},{"check":"standards"}]}`
+- `ui.run_task`: name [doc must be active in Revit]
+  e.g. `ui {"op":"run_task","name":"Plan review"}`
+- `ui.remove_task`: name [doc must be active in Revit]
+  e.g. `ui {"op":"remove_task","name":"Plan review"}`
+- `ui.save_rule`: name, rule; replace [doc must be active in Revit]
+  Store a local project standard. Compare display text ignoring case. Run check_model standards to report violations.
+  e.g. `ui {"op":"save_rule","name":"Sheet numbering","rule":{"category":"Sheets","param":"Sheet Number","test":"prefix","value":"A-"}}`
+- `ui.remove_rule`: name [doc must be active in Revit]
+  e.g. `ui {"op":"remove_rule","name":"Sheet numbering"}`
 - `ui.zoom_to`: ids|from|region|fit; view [doc must be active in Revit]
   region is model x,y mm on plans (along-view/elevation mm on sections). view= first opens that view of the active doc.
   e.g. `ui {"op":"zoom_to","ids":["304512"]}`
@@ -716,6 +739,7 @@ Set parameter values on elements, their types, views, sheets or project info: va
 
 Params:
 - `ids` (string[]): Element, type, view or sheet ids; ['project_info'] for project info.
+- `card` (string): Result card token. Use only from the interactive viewer.
 - `from` (string): Element set: r# handle from find_elements, 'selection', or 'last' (your last write).
 - `filter` (object): Select like find_elements: {category,level,type,family,view,where:["Mark = D1"]}.
 - `values` (object): {param name: value}. Text may use '{Other Param}' and '{n}' (1,2,3...).
@@ -724,7 +748,7 @@ Params:
 - every op also takes: `doc`, `preview`, `confirm`, `units`
 
 Call:
-- `set_parameters`: ids+values|from+values|filter+values|rows; on [NOT APPLIED over 200 modified]
+- `set_parameters`: ids+values|from+values|filter+values|rows; on, card [NOT APPLIED over 200 modified]
   Bare numbers on lengths are mm (never feet), areas m2, angles deg. English and localized parameter names both resolve (also bip:NAME). '{Param}' copies values of the same element; '{n}' counts 1,2,3 in target order.
   e.g. `set_parameters {"from":"r3","values":{"Fire Rating":"EI30"}}`
 

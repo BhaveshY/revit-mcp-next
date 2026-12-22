@@ -69,6 +69,36 @@ To print the exact client configuration for a manual setup:
 `& "$env:USERPROFILE\.revit-mcp-next\runtime\node.exe" "$env:USERPROFILE\.revit-mcp-next\broker\revit-mcp-cli.mjs" clients show`.
 Details, approval modes and output limits: [docs/clients.md](docs/clients.md).
 
+## Save checks and review results
+
+Open a saved project and ask the assistant to **save a rule that sheet numbers must start with A-**.
+Then ask it to **save a ribbon button called Plan review that checks the active plan and project rules**.
+Revit runs each check before saving the button. Use **Add-Ins → Revit MCP Next → Plan review** to repeat
+the checks without a chat. A button reports a summary and never edits the model.
+
+The equivalent MCP calls are
+
+```text
+ui {"op":"save_rule","name":"Sheet numbering","rule":{"category":"Sheets","param":"Sheet Number","test":"prefix","value":"A-"}}
+ui {"op":"save_task","name":"Plan review","steps":[{"check":"design_qa"},{"check":"standards"}]}
+check_model {"check":"standards"}
+```
+
+- Each project can have four buttons, each with up to four checks or filtered counts. For example,
+  `{"category":["Doors"],"where":["Mark empty"]}` counts doors missing a mark. Other checks include
+  `stats`, `warnings` and `readiness`. Use `ui {"op":"run_task","name":"Plan review"}` in chat.
+- Up to 20 rules compare parameter display text ignoring case. Choose `required` without a value, or
+  `prefix`, `suffix`, `contains` or `equals` with a value. Missing and blank parameters fail.
+  Rules report violations and leave the model unchanged. They do not block normal Revit edits.
+- `status` shows the target project's standards or a summary. Use `ui {"op":"library"}` for the full list.
+  Saving an existing name requires `replace:true`. Use `remove_task` or `remove_rule` with its name to remove one.
+  These settings live in the current user's MCP home under `config/projects`, keyed by Revit year and
+  file path, central path or cloud model identity. A new path after Save As has its own library.
+- In clients that support MCP Apps, element searches and design or standards checks can show up to 50
+  actionable rows. Choose a row to select or zoom to it. **Edit parameter → Preview → Apply edit**
+  changes one value. Refresh after an edit, project switch or reopening, or after ten minutes.
+  Linked elements stay read-only. Clients without cards still receive the usual text results.
+
 ## Run the end-to-end tests
 
 All tests run against real Revit with throwaway models; there are no unit tests. From the extracted release folder:
